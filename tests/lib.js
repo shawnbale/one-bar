@@ -39,8 +39,9 @@ export function near(a, b, tol = 1.5, msg = '') {
 let passed = 0, failed = 0, skipped = 0;
 // A test that cannot run in this environment (no Yaru, no Ubuntu Dock, ...) calls skip(reason): run.sh prints it as SKIP.
 class Skip extends Error {}
+// On an Ubuntu host (run.sh starts login.test.js in ubuntu mode there) Yaru and Ubuntu Dock must exist: that is a failure, not a skip.
 export function skip(reason) {
-    throw new Skip(reason);
+    throw GLib.file_test('/usr/share/gnome-shell/modes/ubuntu.json', GLib.FileTest.EXISTS) ? new Error(`${reason}, but this is an Ubuntu host`) : new Skip(reason);
 }
 // Installed icon theme (e.g. 'Yaru': Ubuntu's, absent on Fedora) and extension (e.g. Ubuntu Dock).
 export const hasIconTheme = name => GLib.get_system_data_dirs().some(d => GLib.file_test(`${d}/icons/${name}`, GLib.FileTest.IS_DIR));
@@ -143,6 +144,8 @@ export async function enable() {
 export async function disable() {
     Main.extensionManager.disableExtension(UUID);
     await sleep(150);
+    for (let i = 0; i < 30 && ext().state === 1 /* ENABLED */; i++)   // (51 runs it behind an AsyncMutex)
+        await sleep(100);
 }
 
 // ---------------------------------------------------------------- menus without animation

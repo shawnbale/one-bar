@@ -54,6 +54,7 @@ run_one() {   # run_one file
     for _ in $(seq 90); do { grep -q 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; } && break; sleep 1; done
     if [ $try = 3 ] || grep -q 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; then wait $pid; break; fi
     echo "try $try: GNOME Shell's startup stalled (the script did not start in 90 s); restarted" >>"$T/stalls"
+    # (If pgrep finds no gnome-shell, nothing is killed and the wait below lasts until the timeout.)
     kill $(pgrep -x gnome-shell -P "$(pgrep -P $pid)") 2>/dev/null; wait $pid   # the gnome-shell started just above
   done
   while read -r R; do rm -rf "$R" 2>/dev/null; done <"$T/runtime-dir"; true   # may fail while the portal fuse mount lingers

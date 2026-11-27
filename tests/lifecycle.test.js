@@ -347,6 +347,18 @@ export const run = harness(async () => {
         eq(snapshot().boxKids.slice(1), base.boxKids.slice(1), 'centre and right boxes');
         eq(snapshot().arrows, base.arrows.filter(([k]) => k !== 'activities'), 'stock menu arrows');
     });
+    await test('disable() with the system indicator not yet in the quick-settings box does not reorder it', async () => {
+        await fresh();
+        await disable();
+        const qs = panel().statusArea.quickSettings, sys = qs._system, box = qs._indicators, real = box.set_child_above_sibling;
+        const stray = [];   // calls Clutter rejects with a CRITICAL: a child that is not in the box
+        box.set_child_above_sibling = (child, sibling) => (child.get_parent() === box || stray.push(child), real.call(box, child, sibling));
+        box.remove_child(sys);   // as at login: created, not yet added
+        defer(() => (delete box.set_child_above_sibling, sys.get_parent() || box.add_child(sys)));
+        await enable();
+        await disable();
+        eq(stray.length, 0, 'nothing outside the box was reordered');
+    });
     // Last: on the old code it destroys the stock left box (the Shell would need a restart).
     await test('a throw halfway through moving the panel boxes into the bar leaves the stock boxes alive in the panel', async () => {
         await fresh();

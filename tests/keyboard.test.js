@@ -25,6 +25,29 @@ export const run = harness(async () => {
         global.stage.set_key_focus(null);
     });
 
+    await test('Ctrl+Alt+Tab with the real keys lists "Top Bar", and choosing it puts key focus in our bar', async () => {
+        const E = await fresh();
+        global.stage.set_key_focus(null);
+        const kbd = global.stage.get_context().get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        const key = (k, state) => kbd.notify_keyval(global.get_current_time() * 1000, k, state);
+        const {PRESSED, RELEASED} = Clutter.KeyState, mods = [Clutter.KEY_Control_L, Clutter.KEY_Alt_L];
+        defer(() => mods.forEach(k => key(k, RELEASED)));   // (a failed test must not leave them held)
+        mods.forEach(k => key(k, PRESSED));
+        await sleep(100);
+        for (let i = 0; i < 4 && Main.ctrlAltTabManager._popup?._items[Main.ctrlAltTabManager._popup._selectedIndex].name !== 'Top Bar'; i++) {
+            key(Clutter.KEY_Tab, PRESSED);
+            key(Clutter.KEY_Tab, RELEASED);
+            await sleep(400);
+        }
+        const popup = Main.ctrlAltTabManager._popup;
+        ok(popup?._items.some(i => i.name === 'Top Bar' && i.proxy.mapped), 'the popup lists the bar');
+        eq(popup._items[popup._selectedIndex].name, 'Top Bar', 'Tab reached it');
+        mods.reverse().forEach(k => key(k, RELEASED));
+        await sleep(600);
+        ok(E._bar.contains(global.stage.key_focus), `key focus is in the bar: ${global.stage.key_focus}`);
+        global.stage.set_key_focus(null);
+    });
+
     await test('Tab cycles through the whole bar: Activities, Show Apps, the app icons, the clock and quick settings, then wraps', async () => {
         const E = await fresh();
         await focusTopBar();

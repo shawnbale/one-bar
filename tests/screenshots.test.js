@@ -34,6 +34,15 @@ async function shotWithGeometry(name, E, extra = {}) {
         indicatorIcons: P.quickSettings._indicators.get_children().filter(c => c.visible).map(c => R(c)),
         ...extra,
     };
+    // The measured numbers are checked too: every part inside the bar, the clock and quick settings apart, popups on screen
+    // and clear of the bar.
+    const within = (a, b) => a[0] >= b[0] - 1 && a[1] >= b[1] - 1 && a[0] + a[2] <= b[0] + b[2] + 1 && a[1] + a[3] <= b[1] + b[3] + 1;
+    const apart = (a, b) => a[0] + a[2] <= b[0] + 1 || b[0] + b[2] <= a[0] + 1 || a[1] + a[3] <= b[1] + 1 || b[1] + b[3] <= a[1] + 1;
+    for (const part of ['dash', 'activities', 'clock', 'quickSettings'])
+        ok(within(m[part], m.bar), `${name}: ${part} ${m[part]} is inside the bar ${m.bar}`);
+    ok(apart(m.clock, m.quickSettings), `${name}: the clock ${m.clock} and quick settings ${m.quickSettings} do not overlap`);
+    for (const popup of ['menu', 'tray', 'bubble'].map(k => m[k]).filter(Boolean))
+        ok(within(popup, [0, 0, global.stage.width, global.stage.height]) && apart(popup, m.bar), `${name}: popup ${popup} is on screen, clear of the bar ${m.bar}`);
     const file = Gio.File.new_for_path(`${GLib.getenv('ONEBAR_SHOTS')}/${name}.json`);
     file.replace_contents(JSON.stringify(m, null, 1), null, false, Gio.FileCreateFlags.NONE, null);
     await shot(name);

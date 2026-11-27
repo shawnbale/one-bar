@@ -110,12 +110,17 @@ export const run = harness(async () => {
         const kids = () => qs._indicators.get_children(), names = () => kids().map(c => c.constructor.name).join(' ');
         for (const battery of [false, true, false, true]) {
             battery ? toggle.show() : toggle.hide();
+            // Other extensions' indicators land after the stock ones (add_child) or before the brightness one (addExternalIndicator).
+            const late = [new St.BoxLayout(), new St.BoxLayout()];
+            qs._indicators.add_child(late[0]);
+            qs._indicators.insert_child_below(late[1], qs._brightness);
             if (battery) {
                 eq(kids().indexOf(qs._system), kids().indexOf(qs._brightness) - 1, `battery: the system indicator leads the non-privacy icons: ${names()}`);
                 ok(kids().at(-1) === power && power.visible, `battery: our power icon ends the group: ${names()}`);
             } else {
                 ok(kids().at(-1) === qs._system && !power.visible, `no battery: the system indicator (the power glyph) ends the group, ours hidden: ${names()}`);
             }
+            late.forEach(a => a.destroy());
         }
     });
 

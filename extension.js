@@ -209,11 +209,12 @@ export default class OneBar extends Extension {
             // without one the system indicator itself shows the power glyph and ends the group. Disable puts it back
             // last, where the stock shell adds it.
             let powerIcon;
+            const systemInBox = () => qs._system?.get_parent() === qs._indicators ? qs._system : null;   // (it is created before it is added)
             const syncPowerIcon = () => {
-                const sys = qs._system?.get_parent() === qs._indicators ? qs._system : null;   // (it is created before it is added)
-                const battery = !!qs._system?._systemItem.powerToggle.visible;
+                const sys = systemInBox(), battery = !!qs._system?._systemItem.powerToggle.visible;
                 powerIcon.visible = battery;
-                battery && sys && qs._indicators.set_child_below_sibling(sys, qs._brightness ?? null);
+                if (battery && sys)
+                    qs._indicators.set_child_below_sibling(sys, qs._brightness ?? null);
                 qs._indicators.set_child_above_sibling(battery || !sys ? powerIcon : sys, null);   // the group's last
             };
             const alignBattery = () => this._alignBattery();
@@ -223,7 +224,11 @@ export default class OneBar extends Extension {
             this._on(St.Settings.get(), 'notify::gtk-icon-theme', alignBattery);
             this._do(() => qs._indicators.add_child(powerIcon = new St.Icon({icon_name: 'system-shutdown-symbolic',
                 style_class: 'system-status-icon', visible: false})),
-            () => (powerIcon.destroy(), qs._system && qs._indicators.set_child_above_sibling(qs._system, null)));
+            () => {
+                powerIcon.destroy();
+                if (systemInBox())
+                    qs._indicators.set_child_above_sibling(qs._system, null);
+            });
             hookSystem();
             // Watch the privacy indicators, now and as they land (only those: each watch adds an undo, and other
             // extensions' indicators may come and go many times). Quick settings sets qs._camera etc. before adding them.
