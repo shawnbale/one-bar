@@ -12,7 +12,7 @@
 #           GDM logs it in automatically (no password exists; no lock screen), and the VM opens in a QEMU window.
 #           run and desktop refuse to start while any VM's desktop window is open; stop (or closing the window) ends it.
 # Everything lives in $ONEBAR_VM_DIR (~/VMs/one-bar-<name>); SSH is forwarded on 127.0.0.1:$ONEBAR_VM_PORT (2251-2255) only.
-# The guest has no network (QEMU's restrict=on: no Internet, no host loopback services) except during create.
+# The guest has network access (QEMU user networking) and an Intel HDA sound card, silent except in desktop (host PipeWire).
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 if [ "${ONEBAR_VM:-}" = all ]; then   # run or stop every VM, one after another
@@ -46,7 +46,8 @@ vm() { ssh "${SSHOPT[@]}" onebar@127.0.0.1 "$@"; }
 running() { [ -f "$DIR/qemu.pid" ] && kill -0 "$(cat "$DIR/qemu.pid")" 2>/dev/null; }
 qemu() {   # qemu [extra qemu args]; 9>&-: qemu must not inherit the run lock
     qemu-system-x86_64 -name "$NAME" -enable-kvm -cpu host -smp 6 -m 6G -drive file="$DIR/disk.qcow2",if=virtio \
-        -nic user,${NET-restrict=on,}model=virtio-net-pci,hostfwd=tcp:127.0.0.1:"$PORT"-:22 -pidfile "$DIR/qemu.pid" "$@" 9>&-
+        -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:"$PORT"-:22 -pidfile "$DIR/qemu.pid" \
+        -audiodev "${AUDIO:-none},id=snd" -device intel-hda -device hda-duplex,audiodev=snd "$@" 9>&-   # a sound card (silent unless AUDIO)
 }
 wait_ssh() { for _ in $(seq 90); do vm true 2>/dev/null && return; sleep 2; done; false; }
 start() {   # start [extra qemu args]
@@ -77,7 +78,7 @@ create)
         "$(cat "$DIR/id_ed25519.pub")" >"$DIR/seed/user-data"
     python3 -I -m http.server 8251 --bind 127.0.0.1 --directory "$DIR/seed" >/dev/null 2>&1 & HTTP=$!
     trap 'kill $HTTP 2>/dev/null; stop || true' EXIT   # also when create fails: no seed server, no VM left running
-    NET= start -smbios 'type=1,serial=ds=nocloud;s=http://10.0.2.2:8251/'; kill $HTTP
+    start -smbios 'type=1,serial=ds=nocloud;s=http://10.0.2.2:8251/'; kill $HTTP
     vm "cloud-init status --wait >/dev/null; $INSTALL && sudo systemctl set-default multi-user.target &&
         sudo touch /etc/cloud/cloud-init.disabled && gnome-shell --version"   # (its datasource timeouts would hold sshd back)
     stop; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
@@ -109,6 +110,6 @@ sudo systemctl enable gdm 2>/dev/null || true   # (Arch installs it disabled)
 sudo systemctl set-default graphical.target
 EOF
     stop; : >"$DIR/desktop"
-    qemu -vga virtio -display gtk,zoom-to-fit=on -daemonize && wait_ssh && echo "GNOME is starting in the QEMU window (logged in as onebar)" ;;
+    AUDIO=pipewire qemu -vga virtio -display gtk,zoom-to-fit=on -daemonize && wait_ssh && echo "GNOME is starting in the QEMU window (logged in as onebar)" ;;
 *) sed -n '2,15p' "$0"; exit 2 ;;
 esac
