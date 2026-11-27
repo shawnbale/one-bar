@@ -3,7 +3,7 @@
 import Clutter from 'gi://Clutter';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, defer, fresh, inst, sleep, pressKey, panel, visiblePx, parkPointer, settings, dashIcons} from './lib.js';
+import {harness, closeMenu, test, ok, eq, defer, fresh, inst, sleep, pressKey, panel, visiblePx, parkPointer, settings, dashIcons} from './lib.js';
 
 const topBar = () => Main.ctrlAltTabManager._items.find(i => i.name === 'Top Bar');
 // What Ctrl+Alt+Tab does when "Top Bar" is chosen.
@@ -63,8 +63,53 @@ export const run = harness(async () => {
         await pressKey(Clutter.KEY_Menu);
         ok(icon._menu?.isOpen, 'the Menu key on an app icon opens its app menu');
         ok(!E._menu.isOpen, 'not the settings menu');
-        icon._menu.close(0);
+        closeMenu(icon._menu);
         global.stage.set_key_focus(null);
+    });
+
+    await test('the settings menu from the keyboard: Down, Up and Tab visit every row (the Icon size slider and the switches too) and wrap; Left/Right on the slider row and Space on a switch work', async () => {
+        const E = await fresh({thickness: 48});
+        await focusTopBar();
+        await pressKey(Clutter.KEY_Menu);
+        ok(E._menu.isOpen, 'menu open');
+        const rows = E._menu._getMenuItems().filter(r => r.label?.text), name = r => r?.label?.text ?? null;
+        const row = () => rows.find(r => r === global.stage.key_focus || r.contains(global.stage.key_focus));
+        const walk = async (key, n) => {
+            const seen = [];
+            for (let i = 0; i < n; i++) {
+                await pressKey(key);
+                seen.push(name(row()));
+            }
+            return seen;
+        };
+        const all = rows.map(name);
+        eq(all, ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover']);
+        for (const [key, label] of [[Clutter.KEY_Down, 'Down'], [Clutter.KEY_Tab, 'Tab']]) {
+            const seen = await walk(key, all.length * 2);
+            ok(all.every(n => seen.includes(n)), `${label} reaches every row: ${seen}`);
+            ok(seen.every(n => n !== null), `${label} never leaves the menu: ${seen}`);
+            eq(seen.slice(0, all.length), seen.slice(all.length), `${label} cycles through the rows: wraps from the last to the first`);
+        }
+        const up = await walk(Clutter.KEY_Up, all.length * 2);
+        ok(all.every(n => up.includes(n)), `Up reaches every row: ${up}`);
+        eq(up.slice(0, all.length), up.slice(all.length), 'Up wraps from the first to the last');
+        // On the slider row (reached by keys alone) Right and Left change the thickness, then Space toggles a switch.
+        for (let i = 0; i < all.length && name(row()) !== 'Icon size'; i++)
+            await pressKey(Clutter.KEY_Down);
+        eq(name(row()), 'Icon size', 'the slider row has key focus');
+        await pressKey(Clutter.KEY_Right);
+        ok(settings().get_int('thickness') > 48, `Right on the slider row grows the bar: ${settings().get_int('thickness')}`);
+        await pressKey(Clutter.KEY_Left);
+        eq(settings().get_int('thickness'), 48, 'Left shrinks it back');
+        eq(name(row()), 'Icon size', 'the focus stays on the slider row');
+        await pressKey(Clutter.KEY_Down);
+        eq(name(row()), 'Auto-hide', 'Down leaves the slider row for the first switch');
+        await pressKey(Clutter.KEY_space);
+        ok(settings().get_boolean('auto-hide'), 'Space toggled the switch');
+        await pressKey(Clutter.KEY_space);
+        ok(!settings().get_boolean('auto-hide'), 'and toggles it back');
+        await pressKey(Clutter.KEY_Escape);
+        ok(!E._menu.isOpen, 'Escape closes the menu');
     });
 
     await test('Escape on the focused bar hands focus back to the default window', async () => {
@@ -90,7 +135,7 @@ export const run = harness(async () => {
             await sleep(1500);
             ok(!E._slidOut, 'and stays while the menu is open');
             ok(panel().menuManager.activeMenu, 'a panel menu is open');
-            panel().menuManager.activeMenu.close(0);
+            closeMenu(panel().menuManager.activeMenu);
             await sleep(400);
             global.stage.set_key_focus(null);
             await parkPointer();

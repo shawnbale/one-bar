@@ -4,7 +4,7 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, defer, fresh, setPrefs, enable, disable, inst, settings, prefs, sleep, move, button,
+import {harness, closeMenu, showMenu, test, ok, eq, defer, fresh, setPrefs, enable, disable, inst, settings, prefs, sleep, move, button,
     click, rclick, pressKey, parkPointer, centre, rect, snapshot, same, addFake, barBackground, pickAt, sliver, resizeStrip,
     thickness, visiblePx, trackSources, liveHandlers, liveSources, panel, POSITIONS, uiScale, ext, H} from './lib.js';
 
@@ -90,10 +90,13 @@ export const run = harness(async () => {
 
     await test('moving the bar to another edge closes an open menu at once, without its animation', async () => {
         const E = await fresh({position: 'bottom'});
-        E._menu.open({animate: false});
+        showMenu(E._menu);
         ok(E._menu.isOpen, 'menu open');
         prefs().set_string('position', 'top');
         ok(!E._menu.isOpen && !E._menu._boxPointer.visible, 'menu closed and hidden in the same frame');
+        // GNOME 50 logs a JS ERROR from layout.js _updateRegions (a destroyed BoxPointer) when the next test's disable()
+        // destroys a menu that was opened in the same frame, before any frame ran: give it one.
+        await sleep(300);
     });
 
     await test('drag-resize, then right-click, then toggles still work (all positions)', async () => {
@@ -110,7 +113,7 @@ export const run = harness(async () => {
             await rclick(...barBackground());
             await sleep(300);
             ok(E._menu.isOpen, `menu opens right after the drag ${pos}`);
-            E._menu.close(0);
+            closeMenu(E._menu);
             await sleep(200);
         }
     });

@@ -10,13 +10,17 @@ import St from 'gi://St';
 
 import {Dash, DashIcon, DashItemContainer} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
+import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
 export const UUID = 'one-bar@user.local';
 export const W = 1920, H = 1080;
 export const POSITIONS = ['bottom', 'top', 'left', 'right'];
 export const sleep = ms => Scripting.sleep(ms);
+// The Shell's major version (50, 51, ...).
+export const SHELL_MAJOR = parseInt(PACKAGE_VERSION);
 
 // ---------------------------------------------------------------- assertions and runner
 export function ok(cond, msg = 'assertion failed') {
@@ -88,9 +92,16 @@ for (const [obj, fn] of [[GLib, 'source_remove'], [GLib.Source, 'remove']]) {
 
 // `login`: the shell has already enabled One Bar at startup (see run.sh), so skip the setup that a test
 // runs on a shell without it.
+// What the shell looked like when the script started (login tests only; the script starts at startup-complete, with the
+// startup overview, if the Shell shows one, still up): the extension instance the shell enabled, the overview state.
+export const startup = {};
 export const harness = (body, login = false) => async () => {
     log('HARNESS started');   // run.sh: a log without it is a shell that never ran its script
     try {
+        if (login)
+            Object.assign(startup, {state: ext()?.state, error: ext()?.error, obj: ext()?.stateObj, overview: Main.overview.visible,
+                mode: Main.sessionMode.currentMode, enabledKey: global.settings.get_strv('enabled-extensions').includes(UUID),
+                panelOut: Main.panel.get_parent() !== Main.layoutManager.panelBox, startingUp: Main.layoutManager._startingUp});
         await sleep(1500);
         // Park the pointer mid-screen first: it can start at (0, 0) (Fedora, GNOME 51), and the first move away from
         // there would push through the hot-corner barrier and open the overview.
@@ -124,12 +135,24 @@ export const side = n => St.Side[n.toUpperCase()];
 export async function enable() {
     Main.extensionManager.enableExtension(UUID);
     await sleep(150);
+    // 51 serialises enable/disable behind an AsyncMutex: allow for a slow turn before judging the state.
+    for (let i = 0; i < 30 && ext().state !== 1 /* ENABLED */ && ext().state !== 3 /* ERROR */; i++)
+        await sleep(100);
     ok(ext().state === 1 /* ENABLED */, `extension state ${ext().state}: ${ext().error}`);
 }
 export async function disable() {
     Main.extensionManager.disableExtension(UUID);
     await sleep(150);
 }
+
+// ---------------------------------------------------------------- menus without animation
+// PopupMenu open()/close() take a boolean-ish `animate` on 50 and a `{animate}` object on 51 (where a boolean or 0 means
+// the default, i.e. animated). `{animate: false}` is "none" on both for every menu class but PopupSubMenu on 50, where
+// any object is truthy and animates: these helpers pick the argument that means "no animation" for the menu and the version.
+const noAnimation = menu => (SHELL_MAJOR < 51 && menu instanceof PopupMenu.PopupSubMenu ? false : {animate: false});
+// Show or hide `menu` at once, in this frame. Not for ModalDialog (its close() takes a timestamp).
+export const showMenu = menu => menu.open(noAnimation(menu));
+export const closeMenu = menu => menu.close(noAnimation(menu));
 
 // The tests' baseline, not the schema's defaults (position: the schema says left; most tests were written for a bottom bar).
 const DEFAULTS = {position: 'bottom', 'auto-hide': false, 'overflow-tray': true, 'clock-bubble': true, thickness: 48, monitor: ''};
@@ -189,6 +212,11 @@ export async function click(x, y, b = Clutter.BUTTON_PRIMARY) {
     await button(b, false, 200);
 }
 export const rclick = (x, y) => click(x, y, Clutter.BUTTON_SECONDARY);
+// One wheel notch at the pointer (Clutter.ScrollDirection.UP / DOWN).
+export async function scroll(direction, wait = 300) {
+    ptr().notify_discrete_scroll(now(), direction, Clutter.ScrollSource.WHEEL, Clutter.ScrollFinishFlags.NONE);
+    await sleep(wait);
+}
 let _kbd;
 export async function pressKey(keyval) {
     _kbd ??= global.stage.get_context().get_backend().get_default_seat()

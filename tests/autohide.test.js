@@ -1,7 +1,7 @@
 // Auto-hide: slide, hover, hold-offs (menus, tray, drag), privacy indicators, position changes.
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, near, defer, fresh, inst, settings, sleep, move, click, rclick, parkPointer,
+import {harness, closeMenu, test, ok, eq, near, defer, fresh, inst, settings, sleep, move, click, rclick, parkPointer,
     centre, rect, workArea, expected, sliver, visiblePx, barBackground, addFake, panel, POSITIONS, uiScale, W, H,
     disable, trackSources, liveSources} from './lib.js';
 
@@ -74,7 +74,7 @@ export const run = harness(async () => {
             await parkPointer();
             await sleep(1500);
             ok(!E._slidOut, `stays while our menu is open ${pos}`);
-            E._menu.close(0);
+            closeMenu(E._menu);
             await sleep(1200);
             ok(E._slidOut, `hides after it closes ${pos}`);
         }

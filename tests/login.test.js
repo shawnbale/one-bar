@@ -5,7 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import Clutter from 'gi://Clutter';
 
-import {harness, test, ok, eq, near, inst, ext, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
+import {harness, startup, SHELL_MAJOR, test, ok, eq, near, inst, ext, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
     resizeStrip, thickness, rect, uiScale, dashIcons, span, skip, hasExtension} from './lib.js';
 
 const DOCK = 'ubuntu-dock@ubuntu.com';
@@ -16,9 +16,19 @@ const overviewDashGone = () => {
 
 export const run = harness(async () => {
     await test('login: the shell enabled One Bar during startup, and its quick-settings indicators hold the auto-hidden bar', async () => {
-        eq(ext().state, 1, 'enabled at startup');
-        if (Main.overview.visible) {   // GNOME 51 starts every session in the overview (Ubuntu's 50 on the desktop)
+        // The state captured by the harness before any test code ran: the shell enabled One Bar itself, during startup
+        // (enabled-extensions in the preset keyfile), not a test; the script starts at startup-complete.
+        ok(startup.enabledKey, 'One Bar is in enabled-extensions (the preset keyfile)');
+        eq(startup.state, 1, `enabled by the shell at startup, state ${startup.state}: ${startup.error}`);
+        ok(startup.obj && inst() === startup.obj, 'the instance the shell enabled at startup is the one running (no test enabled it again)');
+        ok(startup.panelOut && inst()._bar.mapped && !startup.startingUp, 'the bar replaced the panel when the startup animation finished');
+        // GNOME 51 starts every session in the overview (50 on Ubuntu starts on the desktop): then the bar was enabled
+        // while the startup overview ran, and has to hold up there.
+        eq(startup.overview, SHELL_MAJOR >= 51, `a ${SHELL_MAJOR} session starts in the overview: ${startup.overview}`);
+        if (startup.overview) {
             eq(visiblePx('right'), 32, 'the startup overview holds the auto-hide bar');
+            overviewDashGone();   // the stock dash is hidden before the user sees the startup overview
+            await screenshot('login-startup-overview');
             Main.overview.hide();
         }
         await sleep(1500);

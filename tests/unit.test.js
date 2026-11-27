@@ -6,7 +6,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {DashItemContainer} from 'resource:///org/gnome/shell/ui/dash.js';
 
-import {harness, test, ok, eq, near, fresh, disable, inst, settings, ext, sleep, move, click, centre,
+import {harness, closeMenu, test, ok, eq, near, fresh, disable, inst, settings, ext, sleep, move, click, centre,
     widgets, side, addFake, liveHandlers, rect} from './lib.js';
 
 const P = () => Main.panel;
@@ -256,7 +256,7 @@ export const run = harness(async () => {
             const icon = Main.overview.dash._box.get_children().map(c => c.child).find(c => c?.app);
             ok(icon, 'the overview dash has an app icon to call popupMenu() on');
             icon.popupMenu();
-            icon._menu.close(0);
+            closeMenu(icon._menu);
             await sleep(300);   // the label's hide animation ends before the container (and its label) is destroyed
         } finally {
             E._dash = dash;

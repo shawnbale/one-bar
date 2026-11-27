@@ -1,44 +1,85 @@
 // Takes screenshots of every layout and popup into $ONEBAR_SHOTS (run.sh prints the directory) for a
-// visual check; the only assertion is that each file was written.
+// visual check; the only assertion is that each file was written. Each shot of the One Bar layouts (layout-<pos>-<t>,
+// menu-<pos>, tray-<pos>, bubble-<pos>) comes with a <name>.json of measured actor rectangles, so that two Shell versions
+// (and themes) can be compared by numbers, not only by eye (tests/vm.sh copies both back).
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
-    barBackground, setFavorites, defer, POSITIONS, positionRow} from './lib.js';
+import {harness, closeMenu, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
+    barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale, SHELL_MAJOR} from './lib.js';
 
 const P = () => Main.panel;
 const shot = async name => ok(Gio.File.new_for_path(await screenshot(name)).query_exists(null), name);
 
+
+const THICKNESSES = [32, 48, 128];
+const R = a => (a?.mapped ? rect(a).map(v => Math.round(v * 10) / 10) : null);
+// A screenshot plus <name>.json: the rectangles (x, y, w, h in px) of the bar's parts and of the open popups.
+async function shotWithGeometry(name, E, extra = {}) {
+    const P = Main.panel.statusArea, icons = dashIcons(), clip = rect(E._dash);
+    const inside = a => {   // an icon is fully visible when it lies inside the dash's own rectangle
+        const [x, y, w, h] = rect(a);
+        return x >= clip[0] - 0.5 && y >= clip[1] - 0.5 && x + w <= clip[0] + clip[2] + 0.5 && y + h <= clip[1] + clip[3] + 0.5;
+    };
+    const text = P.dateMenu._clockDisplay.clutter_text;
+    const m = {
+        shell: SHELL_MAJOR, iconTheme: St.Settings.get().gtk_icon_theme, scale: uiScale(), position: E._side, thickness: E._thickness(),
+        bar: R(E._bar), dash: R(E._dash), box: R(E._dash._box), showApps: R(E._dash._showAppsIcon), iconSize: E._dash.iconSize,
+        icons: icons.length, iconsInside: icons.filter(inside).length, firstIcon: R(icons[0]), lastIcon: R(icons.at(-1)),
+        activities: R(P.activities.container), clock: R(P.dateMenu.container), clockText: R(P.dateMenu._clockDisplay),
+        clockLines: text.get_layout().get_line_count(), clockString: text.text, trayArrow: R(E._tray?._button),
+        quickSettings: R(P.quickSettings.container), indicators: R(P.quickSettings._indicators),
+        indicatorIcons: P.quickSettings._indicators.get_children().filter(c => c.visible).map(c => R(c)),
+        ...extra,
+    };
+    const file = Gio.File.new_for_path(`${GLib.getenv('ONEBAR_SHOTS')}/${name}.json`);
+    file.replace_contents(JSON.stringify(m, null, 1), null, false, Gio.FileCreateFlags.NONE, null);
+    await shot(name);
+}
+
 export const run = harness(async () => {
-    await test('screenshots: each position, with a tray indicator', async () => {
+    await test('screenshots: every layout (4 positions x thickness 32 / 48 / 128) with 30 favourites', async () => {
+        defer(() => setFavorites());
+        setFavorites(30);
         addFake();
-        for (const pos of POSITIONS) {
-            await fresh({position: pos});
-            await sleep(400);
-            await shot(`bar-${pos}`);
-        }
+        for (const t of THICKNESSES)
+            for (const pos of POSITIONS) {
+                const E = await fresh({position: pos, thickness: t});
+                await sleep(800);
+                await shotWithGeometry(`layout-${pos}-${t}`, E);
+            }
     });
-    await test('screenshots: tray popup, clock bubble, context menu and app menu, each position', async () => {
+    await test('screenshots: context menu, overflow tray (with a fake indicator) and clock bubble, each position, 30 favourites', async () => {
+        defer(() => setFavorites());
+        setFavorites(30);
         for (const pos of POSITIONS) {
             const f = addFake(), E = await fresh({position: pos});
-            await sleep(300);
-            await click(...centre(E._tray._button));
-            await sleep(600);
-            await shot(`tray-open-${pos}`);
-            await click(...centre(E._tray._button));
-            await move(...centre(P().statusArea.dateMenu), 2600);
-            await shot(`clock-bubble-${pos}`);
-            await parkPointer();
+            await sleep(500);
             await rclick(...barBackground());
             positionRow(E).menu.open();
-            await sleep(500);
-            await shot(`context-menu-${pos}`);
-            E._menu.close(0);
-            await parkPointer();
-            await rclick(...centre(E._dash._box.get_children()[0].child));
             await sleep(600);
+            await shotWithGeometry(`menu-${pos}`, E, {menu: R(E._menu.actor), menuOpen: E._menu.isOpen, arrowSide: E._menu.actor._arrowSide,
+                menuItems: E._menu._getMenuItems().filter(i => i.mapped).map(i => [i.label?.text ?? null, R(i)])});
+            closeMenu(E._menu);
+            await parkPointer();
+            await click(...centre(E._tray._button));
+            await sleep(700);
+            await shotWithGeometry(`tray-${pos}`, E, {tray: R(E._tray._popup), trayOpen: E._tray.isOpen, trayContent: R(E._tray._content),
+                fake: R(f.container)});
+            await click(...centre(E._tray._button));
+            await parkPointer();
+            await sleep(300);
+            await move(...centre(Main.panel.statusArea.dateMenu), 2700);
+            await shotWithGeometry(`bubble-${pos}`, E, {bubble: R(E._bubble._popup), bubbleVisible: E._bubble._popup.visible,
+                bubbleLabel: R(E._bubble._label)});
+            await parkPointer();
+            await sleep(300);
+            await rclick(...centre(dashIcons()[0]));
+            await sleep(700);
             await shot(`app-menu-${pos}`);
-            E._dash._box.get_children()[0].child._menu.close(0);
+            closeMenu(dashIcons()[0]._menu);
             f.destroy();
         }
     });
@@ -88,7 +129,7 @@ export const run = harness(async () => {
             for (const pos of POSITIONS) {
                 await fresh({position: pos, thickness: t});
                 await sleep(600);
-                await shot(`layout-${pos}-${t}`);
+                await shot(`yaru-layout-${pos}-${t}`);
             }
     });
 });

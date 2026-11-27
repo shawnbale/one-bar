@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
-import {harness, test, ok, eq, near, fresh, disable, inst, settings, sleep, move, click, rclick,
+import {harness, closeMenu, test, ok, eq, near, fresh, disable, inst, settings, sleep, move, click, rclick,
     parkPointer, centre, rect, workArea, pressKey, expected, side, POSITIONS, uiScale, addFake,
     barBackground, dashIcons, span, positionRow, clientWindow, defer, prefs, enable, liveHandlers} from './lib.js';
 
@@ -267,7 +267,7 @@ export const run = harness(async () => {
                 await sleep(300);
             }
         }
-        E._menu.close(0);
+        closeMenu(E._menu);
         settings().set_boolean('clock-bubble', false);
         eq(menuItem('Clock bubble on hover').state, false, 'a settings change moves the switch');
     });
@@ -297,7 +297,7 @@ export const run = harness(async () => {
             ok(labels.some(l => /New Window/i.test(l)) && labels.some(l => /Unpin/i.test(l)) &&
                 labels.some(l => /Details/i.test(l)), `stock entries in [${labels}]`);
             ok(onInside(pos, rect(icon._menu.actor), rect(icon), 4), `menu on the inside of the icon ${pos}`);
-            icon._menu.close(0);
+            closeMenu(icon._menu);
             await sleep(200);
         }
     });
@@ -306,14 +306,14 @@ export const run = harness(async () => {
         const icon = dashIcons()[0];
         await rclick(...centre(icon));
         await sleep(400);
-        icon._menu.close(0);
+        closeMenu(icon._menu);
         await sleep(200);
         settings().set_string('position', 'left');
         await sleep(500);
         await rclick(...centre(icon));
         await sleep(500);
         eq(icon._menu._boxPointer._arrowSide, St.Side.LEFT);
-        icon._menu.close(0);
+        closeMenu(icon._menu);
     });
     await test('dash tooltips open on the inside, centred on the icon, every position', async () => {
         for (const pos of POSITIONS) {
@@ -422,7 +422,7 @@ export const run = harness(async () => {
             await sleep(500);
             ok(f.menu.isOpen, `indicator menu opens inside the popup ${pos}`);
             ok(E._tray.isOpen, 'tray stays open (non-modal)');
-            f.menu.close(0);
+            closeMenu(f.menu);
             await sleep(200);
             await click(...centre(btn));
             await sleep(500);
@@ -466,6 +466,6 @@ export const run = harness(async () => {
         await sleep(2500);
         ok(P().statusArea.dateMenu.menu.isOpen, 'calendar opens');
         ok(!inst()._bubble._popup.visible);
-        P().statusArea.dateMenu.menu.close(0);
+        closeMenu(P().statusArea.dateMenu.menu);
     });
 });

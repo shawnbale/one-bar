@@ -8,7 +8,7 @@ import {Dash, DashIcon} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {harness, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
+import {harness, closeMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources,
     liveHandlers, liveSources, panel, POSITIONS, H, dashIcons, setFavorites, settings} from './lib.js';
 
@@ -130,7 +130,7 @@ export const run = harness(async () => {
         await sleep(400);
         ok(panel().statusArea.quickSettings.menu.isOpen);
         await disable();
-        panel().statusArea.quickSettings.menu.close(0);
+        closeMenu(panel().statusArea.quickSettings.menu);
         await sleep(200);
         same(warm, 'quick settings');
         eq(Main.modalCount, 0, 'no modal grab left behind');

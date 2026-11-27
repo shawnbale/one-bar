@@ -6,7 +6,7 @@ import St from 'gi://St';
 import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS, uiScale,
+import {harness, closeMenu, showMenu, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS, uiScale,
     settings, inst, rclick, barBackground, centre, disable, enable, pickAt, W, H, skip, hasIconTheme} from './lib.js';
 
 const qs = () => Main.panel.statusArea.quickSettings;
@@ -75,10 +75,10 @@ export const run = harness(async () => {
             fake.destroy();
             for (const [name, menu] of [['qs', Main.panel.statusArea.quickSettings.menu], ['date', Main.panel.statusArea.dateMenu.menu],
                 ['ctx', E._menu]]) {
-                menu.open(false);
+                showMenu(menu);
                 await sleep(500);
                 out[name] = menu.actor.get_transformed_size().map(Math.round);
-                menu.close(false);
+                closeMenu(menu);
                 await sleep(200);
             }
             return out;
@@ -154,7 +154,7 @@ export const run = harness(async () => {
                     await sleep(500);
                     ok(E._menu.isOpen, 'menu open');
                     ok(Gio.File.new_for_path(await screenshot(`scale-${pos}-${t}-menu`)).query_exists(null));
-                    E._menu.close(false);
+                    closeMenu(E._menu);
                 }
             }
     });
