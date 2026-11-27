@@ -102,6 +102,23 @@ export const run = harness(async () => {
         ok(global.display.focus_window === win || !win.minimized, 'restored window can be focused');
     });
 
+    await test('the power glyph ends the quick-settings group: the system indicator last without a battery, leading with one (our icon last)', async () => {
+        await fresh();
+        const qs = P().statusArea.quickSettings, toggle = qs._system._systemItem.powerToggle, was = toggle.visible;
+        defer(() => (toggle.visible = was));
+        const power = qs._indicators.get_children().find(c => c.icon_name === 'system-shutdown-symbolic' && c.style_class === 'system-status-icon');
+        const kids = () => qs._indicators.get_children(), names = () => kids().map(c => c.constructor.name).join(' ');
+        for (const battery of [false, true, false, true]) {
+            battery ? toggle.show() : toggle.hide();
+            if (battery) {
+                eq(kids().indexOf(qs._system), kids().indexOf(qs._brightness) - 1, `battery: the system indicator leads the non-privacy icons: ${names()}`);
+                ok(kids().at(-1) === power && power.visible, `battery: our power icon ends the group: ${names()}`);
+            } else {
+                ok(kids().at(-1) === qs._system && !power.visible, `no battery: the system indicator (the power glyph) ends the group, ours hidden: ${names()}`);
+            }
+        }
+    });
+
     await test('the quick-settings button has a power icon, removed on disable', async () => {
         const qs = P().statusArea.quickSettings, count = () => qs._indicators.get_children()
             .filter(c => c.icon_name === 'system-shutdown-symbolic').length;

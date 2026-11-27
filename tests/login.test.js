@@ -75,8 +75,10 @@ export const run = harness(async () => {
         const power = qs._indicators.get_children().find(c => c.icon_name === 'system-shutdown-symbolic' && c.style_class === 'system-status-icon');
         ok(power, 'power icon present');
         const kids = qs._indicators.get_children();
-        ok(kids.at(-1) === power, `the power icon ends the group, although it was added before the stock indicators existed: ${kids.map(c => c.constructor.name)}`);
-        eq(kids.indexOf(qs._system), kids.indexOf(qs._brightness) - 1, 'the battery leads the non-privacy icons');
+        const names = kids.map(c => c.constructor.name);
+        toggle.visible ? ok(kids.at(-1) === power && kids.indexOf(qs._system) === kids.indexOf(qs._brightness) - 1,
+                `the power icon ends the group (added before the stock indicators existed), the battery leads: ${names}`)
+            : ok(kids.at(-1) === qs._system, `without a battery the system indicator (the power glyph) ends the group: ${names}`);
         eq(power.visible, toggle.visible, 'shown together with the battery toggle, so the stock icon is never doubled');
         const was = toggle.visible;
         defer(() => (was ? toggle.show() : toggle.hide()));
