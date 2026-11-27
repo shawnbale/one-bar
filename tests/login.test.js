@@ -28,7 +28,7 @@ export const run = harness(async () => {
         eq(startup.overview, !gs.settings_schema.has_key('start-in-overview') || gs.get_boolean('start-in-overview'), `startup overview: ${startup.overview}`);
         if (startup.overview) {
             eq(visiblePx('right'), 32, 'the startup overview holds the auto-hide bar');
-            overviewDashGone();   // the stock dash is hidden before the user sees the startup overview
+            hasExtension(DOCK) || overviewDashGone();   // the stock dash is hidden before the user sees the startup overview (Ubuntu Dock's own is left alone)
             await screenshot('login-startup-overview');
             Main.overview.hide();
         }

@@ -69,13 +69,26 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   Tests that need something the machine lacks print `SKIP` with the reason: without the Yaru icon theme (Fedora) the Yaru battery-glyph
   test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`. On a host with the ubuntu
   session mode such a skip is a FAIL instead, so a skip there cannot hide a regression.
-- GNOME 51 is tested with the same suite in a headless Fedora 45 VM (KVM/QEMU, no libvirt), all in `~/VMs/one-bar-fedora45/` (`ONEBAR_VM_DIR`):
-  put `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` in its `dl/` (verify it with `gpg --verify` and `sha256sum -c` against
-  the signed `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` and https://fedoraproject.org/fedora.gpg), then `tests/vm.sh create` once
-  (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
-  that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once, one run at a time; logs and screenshots come back to
-  `results/`); `tests/vm.sh stop` shuts it down (`start`, `reset`, `sync` and `ssh` are there too; `tests/vm.sh` alone prints the usage). SSH listens on 127.0.0.1:2251 only (`ONEBAR_VM_PORT`), and the guest has no network otherwise (QEMU's `restrict=on`: no Internet, no host services; only `create` lifts it for the package install). GNOME 51's headless
-  startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell after 90 s without a started script and restarts the file (at most twice; the stalled log is kept as `log.tryN`), and says so. `login.test.js` is never restarted: One Bar is enabled during that startup, so a stall there fails the run.
+- GNOME 51 is tested with the same suite in two headless VMs (KVM/QEMU, no libvirt), driven by `tests/vm.sh`:
+  Fedora 45 (stock GNOME 51, Adwaita; the default, `~/VMs/one-bar-fedora45/`, SSH on 127.0.0.1:2251) and, with
+  `ONEBAR_VM=ubuntu`, Ubuntu 26.10 (Ubuntu's GNOME 51 with Yaru, Ubuntu Dock and the ubuntu session mode;
+  `~/VMs/one-bar-ubuntu2610/`, 127.0.0.1:2252). Put the cloud image in the VM directory's `dl/` and verify it first:
+  Fedora's `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` against the signed `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` and
+  https://fedoraproject.org/fedora.gpg; Ubuntu's `stonking-server-cloudimg-amd64.img` against `SHA256SUMS` / `SHA256SUMS.gpg`
+  from cloud-images.ubuntu.com/stonking/current/ and `/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg`
+  (`gpg --verify`, `sha256sum -c`). Then `tests/vm.sh create` once (overlay disk, SSH key, cloud-init, the GNOME packages,
+  snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to that snapshot, boots it, syncs the tree in and runs
+  `tests/run.sh` there (3 shells at once, one run at a time; logs and screenshots come back to `results/`);
+  `tests/vm.sh stop` shuts it down (`start`, `reset`, `sync` and `ssh` are there too; `tests/vm.sh` alone prints the usage).
+  The guest has no network besides that SSH port (QEMU's `restrict=on`: no Internet, no host services; only `create` lifts it
+  for the package install). Run one VM at a time on a 16 GB machine (each takes 6 GB).
+- To try One Bar by hand on GNOME 51: `tests/vm.sh desktop` (or `ONEBAR_VM=ubuntu tests/vm.sh desktop`) resets the VM, installs
+  this tree's One Bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
+  `onebar` in automatically (the account has no password; the lock screen is off). `tests/vm.sh stop` (or closing the
+  window) ends it; `run` refuses to reset a VM whose desktop is open. SSH in with `tests/vm.sh ssh`.
+- GNOME 51's headless startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell
+  after 90 s without a started script and restarts the file (at most twice; the stalled log is kept as `log.tryN`), and says
+  so. `login.test.js` is never restarted: One Bar is enabled during that startup, so a stall there fails the run.
 
 ## License
 GNU General Public License v3.0; see `LICENSE`.

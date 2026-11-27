@@ -71,13 +71,17 @@ NOISE='AT-SPI: Error retrieving accessibility bus address|MalcontentTimer1[.]Chi
 # Ubuntu Dock prints these for its own widgets at an ubuntu-mode startup, with or without One Bar (login.test.js only).
 NOISE_LOGIN='st_widget_get_theme_node called on the widget'
 
-# problems log noise: the log's records that are not noise, then the BAD-REMOVEs from our files.
+# problems log noise [pre]: the log's records that are not noise, then the BAD-REMOVEs from our files. Records printed
+# before the script started (lib.js logs 'HARNESS started') are the stock shell's own startup, without One Bar, and are
+# skipped unless `pre` is set (login.test.js: the shell enables One Bar during that startup).
 problems() {
-  awk -v noise="$2" '
+  awk -v noise="$2" -v pre="$3" '
     function flush() {
-      if (rec != "" && (rec !~ noise || top ~ /one-bar@user[.]local\/(extension|widgets)[.]js/)) print substr(rec, 1, 400)
+      if (rec != "" && (started || pre) && (rec !~ noise || top ~ /one-bar@user[.]local\/(extension|widgets)[.]js/))
+        print substr(rec, 1, 400)
       rec = top = ""
     }
+    /HARNESS started/ { flush(); started = 1; next }
     /^\(gnome-shell:[0-9]+\): [A-Za-z -]+-(CRITICAL|WARNING) \*\*|JS ERROR/ { flush(); rec = $0; next }
     /^(#[0-9]+ |[^ ]*@(resource|file):)/ && rec != "" && top == "" { top = $0 }
     /^(== Stack trace|#[0-9]+ |[^ ]*@(resource|file):)/ && rec != "" { rec = rec "\n    " substr($0, 1, 200); next }
@@ -100,13 +104,16 @@ self_test() {
   printf '%s\n' "GNOME Shell-Message: BAD-REMOVE 5 _cancelTimer@$W:146:29 <- x" >"$d/remove"
   printf '%s\n' "(gnome-shell:1): GLib-GObject-CRITICAL **: 12:00:00.000: g_object_unref: assertion 'G_IS_OBJECT (object)' failed" '' >"$d/hyphen"
   local ok=1
-  [ -z "$(problems "$d/stock" "$NOISE|$NOISE_LOGIN")" ] || { echo "self-test: stock noise was reported"; ok=; }
+  [ -z "$(problems "$d/stock" "$NOISE|$NOISE_LOGIN" 1)" ] || { echo "self-test: stock noise was reported"; ok=; }
   for t in ours1 ours2; do
-    [ -n "$(problems "$d/$t" "$NOISE|$NOISE_LOGIN")" ] || { echo "self-test: noise raised in our files ($t) was not reported"; ok=; }
+    [ -n "$(problems "$d/$t" "$NOISE|$NOISE_LOGIN" 1)" ] || { echo "self-test: noise raised in our files ($t) was not reported"; ok=; }
   done
-  [ -n "$(problems "$d/notlogin" "$NOISE")" ] || { echo "self-test: login-only noise was allowed outside login"; ok=; }
-  [ -n "$(problems "$d/remove" "$NOISE")" ] || { echo "self-test: BAD-REMOVE from our files was not reported"; ok=; }
-  [ -n "$(problems "$d/hyphen" "$NOISE")" ] || { echo "self-test: a CRITICAL of a hyphenated log domain was not reported"; ok=; }
+  [ -n "$(problems "$d/notlogin" "$NOISE" 1)" ] || { echo "self-test: login-only noise was allowed outside login"; ok=; }
+  [ -n "$(problems "$d/remove" "$NOISE" 1)" ] || { echo "self-test: BAD-REMOVE from our files was not reported"; ok=; }
+  [ -n "$(problems "$d/hyphen" "$NOISE" 1)" ] || { echo "self-test: a CRITICAL of a hyphenated log domain was not reported"; ok=; }
+  printf '%s\n' "$C" "GNOME Shell-Message: HARNESS started" "$C" >"$d/started"
+  [ "$(problems "$d/started" "$NOISE" | wc -l)" = 1 ] || { echo "self-test: before/after the script start not told apart"; ok=; }
+  [ "$(problems "$d/started" "$NOISE" 1 | wc -l)" = 2 ] || { echo "self-test: pre-start records were skipped at login"; ok=; }
   rm -rf "$d"
   [ -n "$ok" ]
 }
@@ -134,7 +141,7 @@ for f in "${files[@]}"; do
   # Distinct problems: every gnome-shell CRITICAL/WARNING/JS ERROR record (with its stack) that is not known
   # Shell noise, plus any GLib source removed twice from our code (lib.js logs those as BAD-REMOVE).
   noise=$NOISE; [ "$n" = login ] && noise="$NOISE|$NOISE_LOGIN"
-  bad=$(problems "$log" "$noise")
+  bad=$(problems "$log" "$noise" "$([ "$n" = login ] && echo 1)")
   [ -n "$bad" ] && { echo "    JS/GLib problems (not known Shell noise):"; echo "$bad" | sed 's/^/      /' | head -12; status=1; }
   [ -z "$sum" ] && { echo "    log tail:"; tail -8 "$log" | cut -c1-200 | sed 's/^/      /'; status=1; }
   [ "$fl" -gt 0 ] && status=1
