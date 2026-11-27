@@ -1,0 +1,29 @@
+/* bar */
+#panel #dash, #panel #dash .dash-background { background: none; margin: 0; padding: 0; }
+#panel #dash .dash-item-container .overview-tile,
+#panel #dash .dash-item-container .show-apps { margin: 0; padding: 0; }
+#panel #dash .dash-separator { margin: 0 4px; }
+#panel.one-bar-vertical #dash .dash-separator { margin: 4px 0; }
+#panel #dash .dash-item-container .app-grid-running-dot { offset-y: -2px; }
+#panel.one-bar-vertical .panel-button { -minimum-hpadding: 2px; margin: 6px 0; }
+#panel.one-bar-vertical .panel-button.clock-display .clock { padding: 0; border: 0; text-align: center; }
+/* St's CSS has no :not(), so the clock opts out of the margin above explicitly (its height is set by hand); instead
+   a fixed gap below it: with the next button's 6 px margin, 16 px at every thickness. (Horizontally the panel
+   buttons' own 12 px side padding already separates them, as in the stock panel.) */
+#panel.one-bar-vertical .panel-button.clock-display { margin: 0 0 10px 0; }
+#panel.one-bar-vertical .panel-button#panelActivities StBoxLayout { padding: 0; }
+#panel.one-bar-vertical .panel-button .system-status-icon { padding: 0; margin: 0; }
+#panel.one-bar-vertical .panel-status-indicators-box { spacing: 8px; }
+/* The bar's font-size (set from the thickness in _setOrientation) scales everything the theme sizes in em:
+   the icons (1.091em), Activities dots, clock text. The clock is smaller: a wrapped one must fit the width, and a
+   horizontal one must not take the dash's room. */
+#panel .panel-button.clock-display .clock { font-size: 0.7em; }
+/* End padding, so the last icon does not touch the bar's end. */
+#panel { padding: 0 0.5em 0 0; }
+#panel.one-bar-vertical { padding: 0 0 0.5em 0; }
+/* Show Apps is a direct child of the bar (taken out of the dash), so `#panel >` hits only it: a gap after Activities. */
+#panel > .dash-item-container { margin-left: 18px; }
+#panel.one-bar-vertical > .dash-item-container { margin-left: 0; margin-top: 12px; }   /* + Activities' own 6 px below it */
+
+/* widgets */
+.one-bar-clock-bubble { font-size: 28pt; font-weight: bold; padding: 6px 18px; }

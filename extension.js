@@ -1,0 +1,623 @@
+// One Bar: replaces the top panel and the dock with a single bar on any screen edge.
+// Settings live in the bar's right-click menu (or the Menu key while the bar has focus); there is no prefs window.
+//
+// How: the stock Main.panel is taken off the stage, its three boxes (left, center, right) are
+// reparented into our own St.BoxLayout around a stock Dash, and disable() puts everything back.
+// The extension itself executes, fetches and writes nothing except its own GSettings
+// (org.gnome.shell.extensions.one-bar). The reused stock Dash still writes org.gnome.shell favorite-apps
+// when the user pins, unpins or reorders icons (and the stock app grid then rewrites app-picker-layout).
+//
+// Auto-hide keeps the bar shown while: the pointer is on it, a privacy indicator is visible (it must
+// never be hidden), a panel menu is open or key focus is inside the bar, Main.modalCount > 0, the
+// overflow tray is open, or a thickness drag is running. Otherwise it slides out after 600 ms.
+// The whole bar still hides under fullscreen windows (trackFullscreen), like the stock panel.
+// The bar sits on the chosen monitor (primary by default): a hidden bar is clipped to its 1 px sliver so it
+// never spills onto a neighbour.
+// A thickness drag (bar edge or Icon size slider) moves the bar live and writes dconf once, at its end
+// (the slider's arrow keys and scroll steps write once per step). An edge drag covers the stage below the modal
+// dialogs (a dialog that opens mid-drag stays clickable); the resize cursor is set on the bar, never on the stage.
+//
+// Layout: [Activities][Show Apps][app icons] ... [clock][tray arrow][quick settings, with an added power icon].
+//
+// Private GNOME Shell internals touched (these may break on other Shell versions):
+//   Main.panel._leftBox / _centerBox / _rightBox;
+//   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry to our bar);
+//   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, at most a
+//     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
+//   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
+//   statusArea.quickSettings._indicators (orientation, x_align; the power icon is added to it) / ._system._systemItem.powerToggle
+//     and ._system._indicator (translation_x: Yaru's charging battery glyph is drawn off-centre)
+//     (the power icon follows its visibility) / ._camera / ._volumeInput / ._location / ._remoteAccess (privacy
+//     indicators that block auto-hide; only these are watched) / ._brightness (the battery goes before it);
+//   <indicator>.menu._boxPointer and Main.panel.menuManager.activeMenu (popup arrow side, open menus);
+//   Main.layoutManager.hotCorners (barrier size, which the stock code takes from the emptied panelBox);
+//   Main.overview.dash (we only hide it, again after any extension state change since Ubuntu Dock's disable()
+//     shows it; left alone when it is Ubuntu Dock's own dash, i.e. not a stock Dash) and its showAppsButton (our
+//     Show Apps checks it while the overview shows, and follows it);
+//   Main.layoutManager.modalDialogGroup (the drag cover goes below it);
+//   our Dash's _dashContainer / _box / _showAppsIcon (moved next to Activities; orientation, min_height_set) /
+//     _separator / _maxWidth / iconSize / _showLabelTimeoutId / _resetHoverTimeoutId (cancelled in our undo: the stock
+//     Dash leaks them when destroyed) / _endItemDrag() (called in our undo: a Dash destroyed mid-drag would keep its
+//     DND drag monitor), plus _box's children's _menu and _delegate.icon (BaseIcon: .icon, .setIconSize);
+//   the stock Dash registering itself as a focus group (we remove it, so Tab moves through the whole bar);
+//   DashIcon._menu / ._popupMenuSide and Dash._dragPlaceholder / ._separator, with the methods patched
+//     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize,
+//     DashItemContainer.showLabel), all acting on our dash only. DashIcon inherits popupMenu from AppIcon:
+//     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
+//     another extension that patched the same methods after us loses that patch until it re-enables;
+//   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
+import St from 'gi://St';
+
+import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Dash, DashIcon, DashItemContainer} from 'resource:///org/gnome/shell/ui/dash.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
+
+import {ClockBubble, OverflowTray, reparent} from './widgets.js';
+
+// edge name -> (dx, dy), the unit vector from the screen centre toward that edge.
+const EDGES = {top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0]};
+const {MOTION, BUTTON_PRESS, BUTTON_RELEASE} = Clutter.EventType;
+const HIDE_DELAY_MS = 600;  // pointer must have left the bar this long before auto-hide slides it out
+const PANEL_EM = 2.2;   // the theme's panel height in em (Yaru: #panel {height: 2.2em})
+const MIN_PX = 32, MAX_PX = 128;   // bar thickness range in logical px (the schema's range)
+const GRAB_PX = 4;          // logical px of the bar's inner edge that start a thickness drag
+const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
+
+export default class OneBar extends Extension {
+    // The undo stack: enable() makes each change as `_do(change, undo)`, so an auditor can check the
+    // pair locally (the undo sits next to what it reverses). disable() pops and runs the undos in
+    // reverse order and carries on past any that throw, so one failed undo cannot leave the panel off.
+    // A throw inside enable() runs the same rollback for the changes made so far. The undo is registered
+    // before its change runs, so a change that throws halfway is undone too: every undo must cope with a
+    // change that did not finish (or did not start).
+    _do(change, undo) {
+        this._undo.push(undo);
+        change();
+    }
+
+    _on(obj, ...args) {
+        this._do(() => obj.connectObject(...args, this), () => obj.disconnectObject(this));
+    }
+
+    enable() {
+        this._undo = [];
+        // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
+        this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
+            this._liveThickness = this._monitor = null;
+        this._edgeDir = [0, 0], this._thicknessPx = 0;   // no edge until _apply() finds a monitor
+        try {
+            const panel = Main.panel, ctx = St.ThemeContext.get_for_stage(global.stage);
+            const settings = this._settings = this.getSettings();
+            this._boxes = [panel._leftBox, panel._centerBox, panel._rightBox];
+            this._bar = new St.BoxLayout({name: 'panel', reactive: true, track_hover: true});
+
+            // The bar goes first so that its destroy() is the last undo; the panel's boxes are moved in
+            // after it and moved back before.
+            this._do(() => Main.layoutManager.addChrome(this._bar), () => this._bar.destroy());
+            // The stock Dash never cancels its label timers when destroyed: one still pending would hit the dead dash.
+            // It is destroyed here too, so a failed enable() (the dash not yet in the bar) leaves no orphan.
+            this._do(() => (this._dash = new Dash()), () => {
+                // Mid-drag, a destroyed Dash would keep its DND drag monitor (it no longer hears the overview's item-drag-end).
+                this._dash._endItemDrag();
+                ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash[k] > 0 && GLib.source_remove(this._dash[k]));
+                this._dash.destroy();
+            });
+            this._dash.set({x_expand: true, y_expand: true, clip_to_allocation: true});   // too many icons must not paint over the clock
+            // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would never leave it.
+            this._do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
+                () => global.focus_manager.remove_group(this._bar));
+            this._do(() => Main.layoutManager.panelBox.remove_child(panel), () => {
+                Main.layoutManager.panelBox.insert_child_at_index(panel, 0);
+                // After a failed enable() panelBox is not reallocated (same frame), so the stock code would not resize the corners.
+                Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(Main.layoutManager.panelBox.height));
+            });
+            // Activities (in the left box), then Show Apps (taken out of the dash; it dies with the bar), then the icons.
+            this._do(() => [this._boxes[0], this._dash._showAppsIcon, this._dash, this._boxes[1], this._boxes[2]]
+                    .forEach(a => reparent(a, this._bar)),
+                () => this._boxes.forEach(b => reparent(b, panel)));
+            // The overview has its own stock dash: take it out of the layout. Another extension can bring it
+            // back (Ubuntu Dock's disable() shows it again), so every extension state change hides it again.
+            // (With Ubuntu Dock enabled, Main.overview.dash is the dock's own dash: leave that one alone.)
+            const hidden = new Set();   // every stock Dash we hid (another extension may swap Main.overview.dash meanwhile)
+            const hideDash = () => Main.overview.dash instanceof Dash &&
+                hidden.add(Main.overview.dash).forEach(d => d.set({visible: false, height: 0}));
+            this._do(hideDash, () => hidden.forEach(d => d.set({visible: true, height: -1})));
+            this._on(Main.extensionManager, 'extension-state-changed', hideDash);
+            // Ctrl+Alt+Tab "Top Bar" should focus our bar, not the off-stage panel.
+            const tabItem = Main.ctrlAltTabManager._items.find(i => i.root === panel) ?? {};
+            this._do(() => (tabItem.root = this._bar), () => (tabItem.root = panel));
+
+            // Stock app icon menus, but opening away from the bar; labels beside the bar; icons sized to the thickness.
+            // popupMenu is inherited from AppIcon; inject.clear() restores it as DashIcon's own property, which would
+            // hide later AppIcon.prototype.popupMenu patches (other extensions) from DashIcons, so it is deleted again.
+            const inject = new InjectionManager(), ownPopupMenu = Object.hasOwn(DashIcon.prototype, 'popupMenu');
+            this._do(() => this._patchDash(inject), () => {
+                // Stock icons leave their menus in uiGroup.
+                this._dash._box.get_children().forEach(c => c.child?._menu?.destroy());
+                inject.clear();
+                ownPopupMenu || delete DashIcon.prototype.popupMenu;
+            });
+
+            // Registered before the signal handlers and the _apply undo, so it runs after both: anything they
+            // arm (undoing the tray can change key focus) is cleared here.
+            this._undo.push(() => this._hideTimer && GLib.Source.remove(this._hideTimer));
+            this._do(() => this._buildMenu(), () => {
+                // Only switch items are bound: 'state', and by bind() also 'sensitive' (the key's writability).
+                // Unbind both, so the destroyed menu isn't written to.
+                this._menu?._getMenuItems().forEach(i => i.state !== undefined && ['state', 'sensitive'].forEach(p => Gio.Settings.unbind(i, p)));
+                this._menu?.destroy();
+            });
+            // A click on Show Apps opens the app grid (from the window picker too, through the overview's own Show Apps
+            // button) or closes the overview; the button follows the overview's own (Super+A, Escape back to the windows).
+            this._on(this._dash.showAppsButton, 'clicked', b => !b.checked ? Main.overview.hide()
+                : Main.overview.visible ? (Main.overview.dash.showAppsButton.checked = true) : Main.overview.showApps());
+            this._on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
+            this._on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
+            this._on(Main.layoutManager, 'monitors-changed', () => (this._endDrag(), this._menu.close(), this._fillMonitorMenu(), this._apply()));   // a drag's cover has the old stage size; an open menu would stay on the old monitor
+            // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
+            // (_apply() resizes them too.)
+            this._on(Main.layoutManager.panelBox, 'notify::allocation', () => this._sizeCorners());
+            this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
+            // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
+            this._on(ctx, 'changed', () => this._apply());
+            this._boxes.forEach(b => this._on(b, 'child-added', () => this._setPopupSides(this._side)));
+            // Icons must fit the dash's real length, not the whole monitor.
+            // (vertical bar: the dash then runs along y.)
+            this._on(this._dash._box, 'child-added', () => this._sizeSeparator());   // the stock dash creates it icon-tall
+            this._on(this._dash, 'notify::allocation', () =>
+                this._dash.setMaxSize(this._edgeDir[0] ? this._dash.height : this._dash.width, this._thicknessPx));
+            // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
+            this._on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
+            // A wrapped (vertical) clock changes height when its text does (format settings).
+            this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', () => this._edgeDir[0] && this._setOrientation(true));
+            this._on(this._bar, 'key-press-event', (_bar, e) => {
+                if (e.get_key_symbol() !== Clutter.KEY_Escape)
+                    return Clutter.EVENT_PROPAGATE;
+                global.display.focus_default_window(e.get_time());   // Escape hands focus back to the window, as the stock panel does
+                return Clutter.EVENT_STOP;
+            });
+            // The Menu key opens the settings menu from the focused bar; St stops it at the focused widget, so it is caught
+            // on its way down. An app icon keeps its own app menu.
+            this._on(this._bar, 'captured-event', (_bar, e) => e.type() === Clutter.EventType.KEY_PRESS &&
+                e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
+                ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
+            this._on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
+            this._on(global.stage, 'notify::key-focus', () => this._scheduleAutoHide());
+            this._on(settings, 'changed', () => this._apply(),
+                'changed::auto-hide', () => this._scheduleAutoHide());
+            // Auto-hide must never hide a visible privacy indicator.
+            // Quick settings creates its indicators asynchronously, so at login they may not exist yet:
+            // look them up on every check and watch whatever lands in its indicator box.
+            const areas = panel.statusArea, qs = areas.quickSettings;
+            this._privacyIndicators = () => [areas.screenRecording, areas.screenSharing,
+                qs._camera, qs._volumeInput, qs._location, qs._remoteAccess];
+            const watchVisible = a => a && this._on(a, 'notify::visible', () => this._scheduleAutoHide());
+
+            // A power icon, so the quick-settings button is recognisable (the stock one shows the battery on laptops;
+            // with no battery it already shows this very icon, so ours is shown only while the battery toggle is).
+            // The stock system indicator may not exist yet at login: hook it when it lands in the box.
+            // Order: the battery (system indicator) leads the non-privacy icons, the power icon ends the group;
+            // disable puts the battery back last, where the stock shell adds it.
+            let powerIcon;
+            const syncPowerIcon = () => (powerIcon.visible = !!qs._system?._systemItem.powerToggle.visible);
+            const alignBattery = () => this._alignBattery();
+            const hookSystem = () => qs._system && (this._on(qs._system._systemItem.powerToggle, 'notify::visible', syncPowerIcon),
+                this._on(qs._system._indicator, 'notify::gicon', alignBattery, 'notify::width', alignBattery), alignBattery(),
+                syncPowerIcon(), qs._indicators.set_child_below_sibling(qs._system, qs._brightness ?? null));
+            this._on(St.Settings.get(), 'notify::gtk-icon-theme', alignBattery);
+            this._do(() => qs._indicators.add_child(powerIcon = new St.Icon({icon_name: 'system-shutdown-symbolic',
+                style_class: 'system-status-icon', visible: false})),
+            () => (powerIcon.destroy(), qs._system && qs._indicators.set_child_above_sibling(qs._system, null)));
+            hookSystem();
+            // Watch the privacy indicators, now and as they land (only those: each watch adds an undo, and other
+            // extensions' indicators may come and go many times). Quick settings sets qs._camera etc. before adding them.
+            this._privacyIndicators().forEach(watchVisible);
+            this._on(qs._indicators, 'child-added', (_box, child) => (this._privacyIndicators().includes(child) && watchVisible(child),
+                child === qs._system && hookSystem(),
+                child instanceof St.BoxLayout && (child.orientation = qs._indicators.orientation),   // a late indicator stacks too
+                qs._indicators.set_child_above_sibling(powerIcon, null)));   // keep the power icon last
+
+            // The undos go first: _apply() may throw halfway, after it created the tray. One undo per step, so one that
+            // throws does not skip the others; popped last first: _endDrag, tray, bubble, orientation, popup sides, and
+            // the stock clock's ellipsize and wrap mode (_setOrientation(false) leaves a horizontal clock ellipsized).
+            // (destroy() returns undefined, so the slot is cleared.)
+            const clockText = panel.statusArea.dateMenu._clockDisplay.clutter_text;
+            const [ellipsize, wrapMode] = [clockText.ellipsize, clockText.line_wrap_mode];
+            this._undo.push(() => clockText.set({ellipsize, line_wrap_mode: wrapMode}), () => this._setPopupSides(St.Side.TOP), () => this._setOrientation(false),
+                () => (this._bubble = this._bubble?.destroy()), () => (this._tray = this._tray?.destroy()), () => this._endDrag());
+            this._apply();
+            this._scheduleAutoHide();
+        } catch (e) {
+            this.disable();   // GNOME never calls disable() after a failed enable()
+            throw e;
+        }
+    }
+
+    disable() {
+        // A failing undo must not keep the stock panel from coming back.
+        while (this._undo?.length) {
+            try {
+                this._undo.pop()();
+            } catch (e) {
+                logError(e);
+            }
+        }
+        this._undo = null;
+    }
+
+    // Patches of the stock dash classes, all acting on our dash only. `ext` is the extension; inside the
+    // wrappers `this` is the patched DashIcon / Dash / DashItemContainer.
+    _patchDash(inject) {
+        const ext = this;
+        inject.overrideMethod(DashIcon.prototype, 'popupMenu', orig => function (...args) {
+            if (ext._dash?.contains(this)) {   // never touch the overview's dash
+                this._popupMenuSide = ext._side;
+                this._menu?.actor.updateArrowSide(ext._side);
+            }
+            return orig.apply(this, args);
+        });
+        // Stock reorder-by-drag compares the pointer's x with the box width; a vertical bar needs y.
+        inject.overrideMethod(Dash.prototype, 'handleDragOver', orig => function (source, actor, x, y, ...rest) {
+            if (ext._dash === this && ext._edgeDir[0]) {
+                // The stock code turns x into a slot (an index in the box), leaving the placeholder and the separator out
+                // of both the count and the box width. Find the slot under the pointer along y the same way, then hand the
+                // stock code the x of that slot's middle.
+                const others = [this._dragPlaceholder, this._separator].filter(Boolean);
+                const slots = this._box.get_n_children() - others.length;
+                const height = this._box.height - others.reduce((sum, a) => sum + a.height, 0);
+                const width = this._box.width - others.reduce((sum, a) => sum + a.width, 0);
+                const slot = Math.floor(y * slots / height);
+                // Under RTL text the stock code reads x mirrored (slot = slots - x's slot); a vertical bar is never mirrored.
+                const xSlot = this.text_direction === Clutter.TextDirection.RTL ? slots - slot : slot;
+                x = height > 0 && slots > 0 ? (xSlot + 0.5) * width / slots : 0;
+            }
+            return orig.call(this, source, actor, x, y, ...rest);
+        });
+        // Stock sizing picks one of the fixed sizes (16 px icons in a 32 px bar): fill the thickness instead
+        // (each button keeps its own small padding), and shrink only when the icons would overflow the dash's length.
+        inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
+            if (ext._dash !== this || this._maxWidth < 0)
+                return orig.call(this);
+            const items = [...this._box.get_children(), this._showAppsIcon]
+                .filter(a => a.child?._delegate?.icon && !a.animatingOut);
+            // Each button's padding around its icon, per axis, measured on an icon that has its texture (a new icon in a
+            // dash hidden under a fullscreen window has none yet; without any, keep the current size).
+            const probe = items.find(a => a.child._delegate.icon.icon);
+            if (!probe)
+                return;
+            const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
+                .flatMap(a => a.get_preferred_size().slice(2));
+            const n = items.length, [padAlong, padCross] = ext._edgeDir[0] ? [buttonH - iconH, buttonW - iconW] : [buttonW - iconW, buttonH - iconH];
+            const along = (this._maxWidth - n * padAlong - (n - 1) * this.get_theme_node().get_length('spacing')) / n;
+            const size = Math.max(12, Math.floor(Math.min(ext._thicknessPx - padCross, along) / uiScale()));
+            if (size === this.iconSize)
+                return;
+            this.iconSize = size;
+            this.emit('icon-size-changed');
+            items.forEach(a => a.child._delegate.icon.setIconSize(size));
+            ext._sizeSeparator();
+        });
+        inject.overrideMethod(DashItemContainer.prototype, 'showLabel', orig => function (...args) {
+            orig.apply(this, args);
+            if (ext._bar?.contains(this))   // the dash's items and Show Apps, not the overview's dash
+                ext._placeLabel(this);
+        });
+    }
+
+    _buildMenu() {
+        // The initial side is irrelevant; _apply() sets the real one.
+        const menu = this._menu = new PopupMenu.PopupMenu(this._bar, 0.5, St.Side.BOTTOM);
+        // An action first, above the settings; addAction closes the menu. NORMAL windows only, so desktop windows
+        // (ding's) and docks are left alone; skip-taskbar and non-minimizable windows are skipped too.
+        menu.addAction('Minimize all windows', () => global.workspace_manager.get_active_workspace().list_windows()
+            .filter(w => w.get_window_type() === Meta.WindowType.NORMAL && !w.skip_taskbar && w.can_minimize())
+            .forEach(w => w.minimize()));
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const positionItem = new PopupMenu.PopupSubMenuMenuItem('Position');
+        menu.addMenuItem(positionItem);
+        this._positionItems = this._choices(positionItem.menu, 'position',
+            Object.keys(EDGES).map(name => [name, name[0].toUpperCase() + name.slice(1)]));
+        this._monitorSubmenu = new PopupMenu.PopupSubMenuMenuItem('Show on');
+        menu.addMenuItem(this._monitorSubmenu);
+        this._fillMonitorMenu();
+        // "Icon size" is the bar thickness; the slider runs 0..1 over MIN_PX..MAX_PX.
+        const sizeItem = new PopupMenu.PopupBaseMenuItem({activate: false}), slider = new Slider(0);
+        slider.x_expand = true;
+        sizeItem.add_child(sizeItem.label = new St.Label({text: 'Icon size', y_align: Clutter.ActorAlign.CENTER}));   // .label, like PopupMenuItem
+        sizeItem.add_child(slider);
+        sizeItem.connect('key-press-event', (_item, e) => slider.emit('key-press-event', e));   // arrow keys
+        // A pointer drag moves the bar live and writes dconf once, at its end; arrow keys write at once.
+        slider.connect('drag-begin', () => (this._liveThickness = this._thickness()));
+        slider.connect('drag-end', () => this._commitThickness());
+        slider.connect('notify::value', () => {
+            const t = Math.round(MIN_PX + (MAX_PX - MIN_PX) * slider.value);
+            if (t === this._thickness())
+                return;
+            if (this._liveThickness === null) {
+                this._settings.set_int('thickness', t);
+            } else {
+                this._liveThickness = t;
+                this._apply();
+            }
+        });
+        const sync = () => (slider.value = (this._thickness() - MIN_PX) / (MAX_PX - MIN_PX));
+        this._settings.connectObject('changed::thickness', sync, slider);   // slider owns the handler
+        sync();
+        menu.addMenuItem(sizeItem);
+        for (const [key, label] of [['auto-hide', 'Auto-hide'], ['overflow-tray', 'Overflow tray'],
+            ['clock-bubble', 'Clock bubble on hover']]) {
+            const item = new PopupMenu.PopupSwitchMenuItem(label, false);
+            this._settings.bind(key, item, 'state', Gio.SettingsBindFlags.DEFAULT);
+            menu.addMenuItem(item);
+        }
+        // Closing the menu mid-drag ends the slider drag (`void`: a true return would stop other handlers).
+        menu.connect('open-state-changed', (_menu, open) => void (open || this._commitThickness()));
+        new PopupMenu.PopupMenuManager(this._bar).addMenu(menu);
+        // The menu actor must be on the stage (uiGroup) to render, but stays hidden until opened.
+        Main.uiGroup.add_child(menu.actor);
+        menu.actor.hide();
+    }
+
+    // The bar's thickness in logical px: an edge or slider drag's in-progress value, else the stored one.
+    _thickness() {
+        return this._liveThickness ?? this._settings.get_int('thickness');
+    }
+
+    // End a drag's live thickness: store it (one dconf write per drag) and let the stored value rule again.
+    _commitThickness() {
+        const t = this._liveThickness;
+        this._liveThickness = null;
+        if (t !== null)
+            this._settings.set_int('thickness', t);
+    }
+
+    // (Re)build the "Show on" items: Primary display ('') and one per connected monitor, like Position's.
+    _fillMonitorMenu() {
+        this._monitorSubmenu.menu.removeAll();
+        this._monitorItems = this._choices(this._monitorSubmenu.menu, 'monitor', [['', 'Primary display'],
+            ...global.backend.get_monitor_manager().get_monitors().filter(m => m.is_active()).map(m =>
+                [m.get_connector(), `${m.get_display_name()} (${m.get_connector()})`])]);
+    }
+
+    // Menu actions that each set the string `key` to a value; returns {value: item}.
+    _choices(menu, key, entries) {
+        return Object.fromEntries(entries.map(([value, label]) =>
+            [value, menu.addAction(label, () => this._settings.set_string(key, value))]));
+    }
+
+    // Everything that depends on settings; idempotent, so it runs on every change.
+    _apply() {
+        const settings = this._settings, bar = this._bar;
+        const position = settings.get_string('position'), [dx, dy] = EDGES[position];
+        const side = St.Side[position.toUpperCase()];
+        // The monitor the bar lives on: the one whose connector the `monitor` setting names, else the primary.
+        const lm = Main.layoutManager, connector = settings.get_string('monitor');
+        const monitor = this._monitor = lm.monitors[global.backend.get_monitor_manager().get_monitor_for_connector(connector)] ?? lm.primaryMonitor;
+        if (!monitor)
+            return;   // monitors-changed with no monitor left
+        const thickPx = this._thickness() * uiScale();   // physical px
+        this._thicknessPx = thickPx;
+        this._sizeCorners();
+        const vertical = dx !== 0, [w, h] = vertical ? [thickPx, monitor.height] : [monitor.width, thickPx];
+        const sideChanged = side !== this._side;
+        if (sideChanged)
+            this._menu.close();   // the open menu is anchored to the old edge
+        this._side = side;
+        this._edgeDir = [dx, dy];   // unit vector toward the bar's edge; [0] !== 0 means a vertical bar
+
+        bar.set_position(dx > 0 ? monitor.x + monitor.width - w : monitor.x,
+            dy > 0 ? monitor.y + monitor.height - h : monitor.y);
+        bar.set_size(w, h);
+        // Reserve screen space (struts) only while auto-hide is off.
+        Main.layoutManager.untrackChrome(bar);
+        Main.layoutManager.trackChrome(bar,
+            {affectsStruts: !settings.get_boolean('auto-hide'), trackFullscreen: true});
+        this._slide(sideChanged);   // a position change jumps instead of sliding across the screen
+        this._setOrientation(vertical);
+        this._setPopupSides(side);
+        this._menu.actor.updateArrowSide(side);
+        for (const [items, current] of [[this._positionItems, position],
+            [this._monitorItems, Object.hasOwn(this._monitorItems, connector) ? connector : '']])
+            for (const [name, item] of Object.entries(items))
+                item.setOrnament(name === current ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+
+        // Optional widgets: create or destroy to match their setting, then tell them the current side.
+        // (destroy() returns undefined, which clears the slot.)
+        for (const [key, prop, Widget] of [
+            ['overflow-tray', '_tray', OverflowTray],
+            ['clock-bubble', '_bubble', ClockBubble],
+        ]) {
+            if (settings.get_boolean(key) !== !!this[prop])
+                this[prop] = this[prop] ? this[prop].destroy() : new Widget(side);
+            this[prop]?.setSide(side);
+        }
+    }
+
+    // The stock hot corners size their barriers from panelBox, which is empty: use the bar thickness.
+    _sizeCorners() {
+        Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(this._thicknessPx));
+    }
+
+    // The stock separator is a vertical rule as tall as an icon; in a vertical bar it must be a thin horizontal one.
+    _sizeSeparator() {
+        this._dash._separator?.set_height(this._edgeDir[0] ? 1 : this._dash.iconSize);
+    }
+
+    // Yaru draws the battery 3/16 of the icon right of centre in its charging, charged and plugged-in glyphs, to make
+    // room for the bolt. In a vertical bar, shift those back so the battery lines up with the icons above and below.
+    _alignBattery() {
+        const icon = Main.panel.statusArea.quickSettings._system?._indicator;
+        if (!icon)
+            return;
+        const shifted = this._vertical && St.Settings.get().gtk_icon_theme.startsWith('Yaru') &&
+            /-(charging|charged|plugged-in)-symbolic$/.test(icon.gicon?.get_names?.()[0] ?? '');
+        icon.translation_x = shifted ? -3 / 16 * icon.width : 0;
+    }
+
+    _setOrientation(vertical) {
+        const o = vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
+        const {FILL, START} = Clutter.ActorAlign, {_dashContainer: container, _box: box} = this._dash;
+        const clock = Main.panel.statusArea.dateMenu, text = clock._clockDisplay.clutter_text;
+        const indicators = Main.panel.statusArea.quickSettings._indicators;   // each indicator's own icons stack too (e.g. Wi-Fi + VPN)
+        for (const a of [this._bar, ...this._boxes, container, box.layout_manager, indicators,
+            ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child()])
+            a && (a.orientation = o);   // another extension may have destroyed or emptied Activities
+        this._bar.style_class = vertical ? 'one-bar-vertical' : '';
+        this._vertical = vertical;
+        this._alignBattery();
+        // The theme sizes its panel and icons in em: a font size of thickness/PANEL_EM scales them all.
+        this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;`;
+        // Wrapped at words, and inside a word too long for the bar's width (no single line spills out sideways).
+        text.set({line_wrap: vertical, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
+        // Wrapped, the clock is taller; its button ignores the width when sizing its height. Measured unellipsized, it gets
+        // at most a quarter of the bar: a longer text (and one too wide for a horizontal bar) ends in "…" instead of
+        // pushing quick settings off the bar.
+        text.ellipsize = Pango.EllipsizeMode.NONE;
+        const [, need] = vertical ? clock.get_first_child().get_preferred_height(this._bar.width - 2 * clock._minHPadding) : [];
+        clock.set_height(vertical ? Math.min(need, this._bar.height / 4) : -1);
+        text.ellipsize = vertical && need <= this._bar.height / 4 ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
+        // Packed to its natural width and centred: filling the button's width would leave each icon at the start of its box.
+        Main.panel.statusArea.quickSettings._indicators.x_align = vertical ? Clutter.ActorAlign.CENTER : FILL;
+        // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
+        for (const a of [box, this._dash._showAppsIcon])
+            a.set({x_expand: vertical, y_expand: !vertical});
+        // Vertically the dash would not shrink below its natural height and push the rest off-screen.
+        box.min_height_set = vertical;
+        this._sizeSeparator();
+        // (Only an expanding container honours START in the dash's BinLayout.)
+        container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
+    }
+
+    // Open popup menus of the panel indicators away from the bar.
+    _setPopupSides(side) {
+        Object.values(Main.panel.statusArea).forEach(a => a?.menu?._boxPointer?.updateArrowSide(side));   // (an extension may leave a null)
+    }
+
+    // Dash tooltip on the inside of the screen, next to the item.
+    _placeLabel(item) {
+        const [dx, dy] = this._edgeDir, label = item.label;
+        const [x, y] = item.get_transformed_position(), [w, h] = item.get_transformed_size();
+        const gap = label.get_theme_node().get_length('-y-offset');
+        label.set_position(
+            Math.clamp(x + (w - label.width) / 2 - dx * ((w + label.width) / 2 + gap),
+                0, global.stage.width - label.width),
+            Math.clamp(y + (h - label.height) / 2 - dy * ((h + label.height) / 2 + gap),
+                0, global.stage.height - label.height));
+    }
+
+    // Move the bar off its edge (auto-hide on and hidden) or back, per `_slidOut` (read here, set by the
+    // callers). It animates only with auto-hide on and `instant` falsy; with auto-hide off it just snaps
+    // to the shown position.
+    _slide(instant) {
+        const autoHide = this._settings.get_boolean('auto-hide'), [dx, dy] = this._edgeDir;
+        // When hidden, 1 px stays on screen so the bar still receives hover.
+        const hidden = autoHide && this._slidOut, bar = this._bar;
+        const offset = hidden ? this._thicknessPx - 1 : 0;
+        // The hidden bar sticks out of the screen edge; with a neighbouring monitor there it would paint over it and
+        // catch its pointer, so clip the hidden bar to its sliver.
+        const clip = () => hidden && bar.set_clip(dx < 0 ? bar.width - 1 : 0, dy < 0 ? bar.height - 1 : 0,
+            dx ? 1 : bar.width, dy ? 1 : bar.height);
+        if (!hidden)
+            bar.remove_clip();
+        // (With duration 0, ease() runs onComplete at once.)
+        bar.ease({translation_x: dx * offset, translation_y: dy * offset,
+            duration: autoHide && !instant ? 200 : 0, onComplete: clip});
+    }
+
+    // A panel menu is open or the keyboard focus is in the bar (Super+V, Ctrl+Alt+Tab, ...).
+    _keyboardHeld() {
+        return Main.panel.menuManager.activeMenu || this._bar.contains(global.stage.key_focus ?? global.stage);
+    }
+
+    // Re-decide the bar's auto-hide state; called whenever one of its inputs changes.
+    //  - Hard hold (auto-hide off, pointer on the bar, privacy indicator visible): show now, no timer.
+    //  - Soft hold (panel menu open or key focus in the bar): show now, but still arm the timer.
+    //  - Timer: after HIDE_DELAY_MS it slides the bar out, unless a modal, the open tray, a drag or a soft
+    //    hold is active; then it re-checks every HIDE_DELAY_MS, so the bar hides once the hold ends.
+    _scheduleAutoHide() {
+        this._hideTimer && GLib.Source.remove(this._hideTimer);
+        this._hideTimer = 0;
+        const held = !this._settings.get_boolean('auto-hide') || this._bar.hover || this._privacyIndicators().some(a => a?.visible);
+        if (held || this._keyboardHeld()) {
+            this._slidOut = false;   // _slidOut is cleared only here; _slide() then moves the bar to match
+            this._slide();
+        }
+        if (held)
+            return;
+        this._hideTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HIDE_DELAY_MS, () => {
+            if (Main.modalCount > 0 || this._tray?.isOpen || this._dragCover || this._keyboardHeld())
+                return GLib.SOURCE_CONTINUE;
+            this._hideTimer = 0;
+            this._slidOut = true;
+            this._slide();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _endDrag() {
+        this._dragCover = this._dragCover?.destroy();   // destroy() returns undefined
+        this._commitThickness();
+        this._setResizeCursor(false);
+    }
+
+    // Resize cursor on or off; the comparison avoids resetting the cursor on every motion event.
+    _setResizeCursor(on) {
+        const type = Clutter.CursorType;   // vertical bar: the resize runs along x
+        const cursor = !on ? type.INHERIT : this._edgeDir[0] ? type.EW_RESIZE : type.NS_RESIZE;
+        // On the bar (and the drag cover), not the stage: a stage cursor would be drawn over grabs (dialogs, menus) and
+        // would overwrite one that other Shell code set (the dwell-click crosshair).
+        if (this._bar.cursor_type !== cursor)
+            this._bar.cursor_type = cursor;
+    }
+
+    // Stage-wide capture (runs before any actor sees the event): drag-resize via the inner-edge strip
+    // (left button), resize cursor on hover, and right-click on bare bar background toggling the menu.
+    _onStageEvent(_stage, e) {
+        const type = e.type(), bar = this._bar;
+        const monitor = this._monitor;
+        if (!monitor || ![MOTION, BUTTON_PRESS, BUTTON_RELEASE].includes(type))
+            return Clutter.EVENT_PROPAGATE;
+        const [dx, dy] = this._edgeDir;
+        const [x, y] = e.get_coords(), scale = uiScale();
+        // Distance of the pointer from the screen edge the bar sits on (grows toward the screen centre).
+        const fromEdge = dx * ((dx > 0 ? monitor.x + monitor.width : monitor.x) - x) +
+            dy * ((dy > 0 ? monitor.y + monitor.height : monitor.y) - y);
+        // Only pick when the pointer is within the bar's thickness of that edge.
+        const target = fromEdge >= 0 && fromEdge <= this._thicknessPx
+            ? global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y) : null;
+        if (this._dragCover) {
+            if (type === MOTION && e.get_state() & Clutter.ModifierType.BUTTON1_MASK) {
+                this._liveThickness = Math.clamp(Math.round(fromEdge / scale), MIN_PX, MAX_PX);   // stored when the drag ends
+                this._apply();
+            } else if (type === MOTION || type === BUTTON_RELEASE && e.get_button() === 1)   // the release, or a motion without the button (a lost release)
+                this._endDrag();
+            return Clutter.EVENT_STOP;
+        }
+        // The strip spans the whole inner edge, over icons too: the resize cursor tells the user
+        // they are in it.
+        const onResizeEdge = target && bar.contains(target) && fromEdge > this._thicknessPx - GRAB_PX * scale;
+        if (type === MOTION) {
+            this._setResizeCursor(onResizeEdge);
+        } else if (type === BUTTON_PRESS && onResizeEdge && e.get_button() === 1) {
+            // A client window under the pointer would take the events, so a transparent actor covers the stage
+            // for the drag (a Clutter grab alone does not stop the window from getting them). It goes below the modal
+            // dialogs: one that opens mid-drag (polkit, end session) must stay clickable.
+            Main.uiGroup.insert_child_below(this._dragCover = new St.Widget({reactive: true, cursor_type: this._bar.cursor_type,
+                width: global.stage.width, height: global.stage.height}), Main.layoutManager.modalDialogGroup);
+            return Clutter.EVENT_STOP;
+        } else if (type === BUTTON_PRESS && e.get_button() === 3 && target === bar) {
+            // Right-click only counts on the bar background, not on an indicator or app icon.
+            this._menu.setSourceAlignment(dx ? (y - bar.y) / bar.height : (x - bar.x) / bar.width);
+            this._menu.toggle();
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+}

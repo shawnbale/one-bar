@@ -1,0 +1,120 @@
+#!/bin/bash
+# Usage: tests/run.sh [-v] [filter]   |   tests/run.sh --self-test
+#   filter: a test-file name part (e.g. "unit", "lifecycle": runs just those files) or a part of a
+#           test name (runs every file, skipping tests that do not match; "a|b" means a or b).
+#   -v:     also print every PASS line.
+#   --self-test: only check the log filter below on built-in sample logs (no shell; every run does this first).
+# Each tests/*.test.js runs in its own isolated headless gnome-shell (private XDG_RUNTIME_DIR, private
+# D-Bus session, memory GSettings, temp XDG dirs), up to ONEBAR_JOBS (default 8) at a time, each limited to ONEBAR_TIMEOUT seconds (420); the live session is never touched.
+# login.test.js starts in ubuntu mode with One Bar enabled by the shell during startup, as at a real login (see run_one).
+# multimon.test.js runs with a second 1280x720 monitor to the right of the primary; the others have one.
+# Exit status 1 on: a FAIL line, a missing SUMMARY (crash/timeout), a GLib source removed twice from our files
+# (lib.js logs BAD-REMOVE), or any gnome-shell JS ERROR/WARNING/CRITICAL record that is not known Shell noise (NOISE).
+# A record is its first line plus its stack ('#N' lines, or a JS ERROR's 'fn@file:line' lines); it is never noise when
+# its innermost frame is in extension.js or widgets.js. Exit status 2: setup failed, or the filter's self-test did.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+VERBOSE=; [ "$1" = -v ] && { VERBOSE=1; shift; }
+FILTER=${1:-}
+BASE=${ONEBAR_TMP:-${TMPDIR:-/tmp/user/$(id -u)}}
+RTBASE=/tmp/user/$(id -u); [ -d "$RTBASE" ] || RTBASE=/tmp   # keep the runtime dir short: socket paths are limited to 107 bytes
+mkdir -p "$BASE" && glib-compile-schemas "$ROOT/schemas" || exit 2
+OUT=$(mktemp -d -p "$BASE" onebar-tests.XXXXXX)
+
+files=()
+for f in "$ROOT"/tests/*${FILTER}*.test.js; do [ -e "$f" ] && files+=("$f"); done
+if [ ${#files[@]} -gt 0 ]; then ONLY=; else files=("$ROOT"/tests/*.test.js); ONLY=$FILTER; fi
+
+run_one() {   # run_one file
+  local f=$1 n; n=$(basename "$f" .test.js)
+  local T=$OUT/$n R; R=$(mktemp -d -p "$RTBASE" obrt.XXXXXX); chmod 700 "$R"
+  local MON='--virtual-monitor 1920x1080'; [ "$n" = multimon ] && MON+=' --virtual-monitor 1280x720'
+  mkdir -p "$T/data/gnome-shell/extensions" "$T/shots"
+  ln -s "$ROOT" "$T/data/gnome-shell/extensions/one-bar@user.local"
+  # login.test.js starts like a real Ubuntu login: --mode=ubuntu (Yaru, Ubuntu Dock enabled by the mode) with One Bar
+  # already in org.gnome.shell enabled-extensions and auto-hide on, position right, thickness 32 (a keyfile backend preset before the shell
+  # starts), so the shell enables it during startup. The other tests enable it later, in the plain user mode.
+  local BACKEND=memory MODE=
+  [ "$n" = login ] && { BACKEND=keyfile MODE=--mode=ubuntu; mkdir -p "$T/cfg/glib-2.0/settings"
+    cp "$ROOT/tests/login.keyfile" "$T/cfg/glib-2.0/settings/keyfile"; }
+  XDG_RUNTIME_DIR=$R XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache \
+    GSETTINGS_BACKEND=$BACKEND ONEBAR_SHOTS=$T/shots ONEBAR_ONLY=$ONLY \
+    timeout "${ONEBAR_TIMEOUT:-420}" dbus-run-session -- gnome-shell --headless --wayland --no-x11 $MODE \
+    $MON --automation-script="$f" >"$T/log" 2>&1
+  echo "$R" >"$T/runtime-dir"; rm -rf "$R" 2>/dev/null || true   # may fail while the portal fuse mount lingers
+}
+# Shell-internal noise that is not ours (Shell bugs seen in the logs, each checked to happen without One Bar or
+# only from stock code); anything else gnome-shell prints fails the run:
+#   FolderIcon / IconGrid: the stock app grid when the tests change the favourites; firstIcon.icon: the stock overview
+#   dash's _adjustIconSize while it is unmapped; Source ID: main.js's deferred-work timeout removed after it ran.
+NOISE='ubuntu-dock|dashtodock|DockDash|Gjs_ui_appDisplay_FolderIcon|is not part of the IconGrid|firstIcon[.]icon|NM[.]Object::client|transient scope|PipeWire|libmutter|Source ID [0-9]+ was not found|Could not load a pixbuf from icon theme'
+# Ubuntu Dock prints these for its own widgets at an ubuntu-mode startup, with or without One Bar (login.test.js only).
+NOISE_LOGIN='st_widget_get_theme_node called on the widget'
+
+# problems log noise: the log's records that are not noise, then the BAD-REMOVEs from our files.
+problems() {
+  awk -v noise="$2" '
+    function flush() {
+      if (rec != "" && (rec !~ noise || top ~ /one-bar@user[.]local\/(extension|widgets)[.]js/)) print substr(rec, 1, 400)
+      rec = top = ""
+    }
+    /^\(gnome-shell:[0-9]+\): [A-Za-z ]+-(CRITICAL|WARNING) \*\*|JS ERROR/ { flush(); rec = $0; next }
+    /^(#[0-9]+ |[^ ]*@(resource|file):)/ && rec != "" && top == "" { top = $0 }
+    /^(== Stack trace|#[0-9]+ |[^ ]*@(resource|file):)/ && rec != "" { rec = rec "\n    " substr($0, 1, 200); next }
+    { flush() }
+    END { flush() }' "$1"
+  grep -E 'BAD-REMOVE.*one-bar@user\.local/(extension|widgets)\.js' "$1" | cut -c1-300
+}
+
+# The filter's self-test: noise from stock code passes, the same message raised in our files does not.
+self_test() {
+  local d E=file:///x/one-bar@user.local/extension.js W=file:///x/one-bar@user.local/widgets.js
+  d=$(mktemp -d -p "$BASE" onebar-selftest.XXXXXX)
+  local H='(gnome-shell:1): Gjs-CRITICAL **: 12:00:00.000: JS ERROR: TypeError: firstIcon.icon is null'
+  local C='(gnome-shell:1): St-CRITICAL **: 12:00:00.000: st_widget_get_theme_node called on the widget [StLabel] which is not in the stage.'
+  printf '%s\n' "$H" '_adjustIconSize@resource:///org/gnome/shell/ui/dash.js:602:9' "_patchDash/</<@$E:244:29" '' >"$d/stock"
+  printf '%s\n' "$C" '#0   7ffd b   resource:///org/gnome/shell/ui/layout.js:1085 (1 @ 2)' '' >>"$d/stock"
+  printf '%s\n' "$H" "_adjustIconSize@$E:281:9" '@resource:///org/gnome/shell/ui/init.js:20:20' '' >"$d/ours1"
+  printf '%s\n' "$C" "#0   7ffd b   $W:90 (1 @ 2)" '' >"$d/ours2"
+  printf '%s\n' "$C" '' >"$d/notlogin"
+  printf '%s\n' "GNOME Shell-Message: BAD-REMOVE 5 _cancelTimer@$W:146:29 <- x" >"$d/remove"
+  local ok=1
+  [ -z "$(problems "$d/stock" "$NOISE|$NOISE_LOGIN")" ] || { echo "self-test: stock noise was reported"; ok=; }
+  for t in ours1 ours2; do
+    [ -n "$(problems "$d/$t" "$NOISE|$NOISE_LOGIN")" ] || { echo "self-test: noise raised in our files ($t) was not reported"; ok=; }
+  done
+  [ -n "$(problems "$d/notlogin" "$NOISE")" ] || { echo "self-test: login-only noise was allowed outside login"; ok=; }
+  [ -n "$(problems "$d/remove" "$NOISE")" ] || { echo "self-test: BAD-REMOVE from our files was not reported"; ok=; }
+  rm -rf "$d"
+  [ -n "$ok" ]
+}
+self_test || { rmdir "$OUT"; exit 2; }
+[ "$FILTER" = --self-test ] && { rmdir "$OUT"; echo "self-test: the log filter is fine"; exit 0; }
+
+START=$SECONDS
+# At most ONEBAR_JOBS shells at once (default 8): with all of them in parallel the machine overloads and D-Bus activation times out.
+for f in "${files[@]}"; do
+  while [ "$(jobs -rp | wc -l)" -ge "${ONEBAR_JOBS:-8}" ]; do wait -n; done
+  run_one "$f" &
+done
+wait
+
+sleep 1; for f in "$OUT"/*/runtime-dir; do R=$(cat "$f"); rmdir "$R/doc" 2>/dev/null; rm -rf "$R" 2>/dev/null || true; done
+status=0; tp=0; tf=0
+for f in "${files[@]}"; do
+  n=$(basename "$f" .test.js); log=$OUT/$n/log
+  p=$(grep -c 'PASS ' "$log"); fl=$(grep -c 'FAIL ' "$log"); tp=$((tp + p)); tf=$((tf + fl))
+  sum=$(grep -oE 'SUMMARY .*' "$log" | tail -1)
+  printf '%-12s %s\n' "$n" "${sum:-NO SUMMARY (crash/timeout)}"
+  [ -n "$VERBOSE" ] && grep -oE 'PASS .*' "$log" | sed 's/^/    /'
+  grep -E 'FAIL ' "$log" | sed -E 's/^.*(FAIL )/    \1/' | cut -c1-300
+  # Distinct problems: every gnome-shell CRITICAL/WARNING/JS ERROR record (with its stack) that is not known
+  # Shell noise, plus any GLib source removed twice from our code (lib.js logs those as BAD-REMOVE).
+  noise=$NOISE; [ "$n" = login ] && noise="$NOISE|$NOISE_LOGIN"
+  bad=$(problems "$log" "$noise")
+  [ -n "$bad" ] && { echo "    JS/GLib problems (not known Shell noise):"; echo "$bad" | sed 's/^/      /' | head -12; status=1; }
+  [ -z "$sum" ] && { echo "    log tail:"; tail -8 "$log" | cut -c1-200 | sed 's/^/      /'; status=1; }
+  [ "$fl" -gt 0 ] && status=1
+done
+[ "$tp" -eq 0 ] && { echo "no tests ran (bad filter?)"; status=1; }
+echo "total: $tp PASS, $tf FAIL in $((SECONDS - START)) s   (logs and screenshots: $OUT/<file>/)"
+exit $status

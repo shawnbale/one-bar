@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.one-bar" path="/org/gnome/shell/extensions/one-bar/">
+    <key name="position" type="s">
+      <choices>
+        <choice value="top"/>
+        <choice value="bottom"/>
+        <choice value="left"/>
+        <choice value="right"/>
+      </choices>
+      <default>'left'</default>
+      <summary>Screen edge the bar sits on</summary>
+    </key>
+    <key name="auto-hide" type="b">
+      <default>false</default>
+      <summary>Slide the bar off the screen when the pointer leaves it</summary>
+    </key>
+    <key name="overflow-tray" type="b">
+      <default>true</default>
+      <summary>Collect third-party status icons in a pop-up tray</summary>
+    </key>
+    <key name="clock-bubble" type="b">
+      <default>true</default>
+      <summary>Show an enlarged clock when hovering the clock</summary>
+    </key>
+    <key name="monitor" type="s">
+      <default>''</default>
+      <summary>Connector of the monitor the bar sits on (empty: the primary monitor)</summary>
+    </key>
+    <key name="thickness" type="i">
+      <range min="32" max="128"/>
+      <default>48</default>
+      <summary>Bar thickness in logical pixels</summary>
+    </key>
+  </schema>
+</schemalist>

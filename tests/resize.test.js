@@ -1,0 +1,235 @@
+// Thickness resize drag: cursor, clamping, strip over buttons, auto-hide hold-off, single GSettings write,
+// modal dialogs and grabs that open mid-drag or while the resize cursor shows.
+import Clutter from 'gi://Clutter';
+import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
+
+import {harness, test, ok, eq, defer, fresh, disable, inst, settings, prefs, sleep, move, button, click,
+    rclick, parkPointer, centre, rect, workArea, expected, sliver, resizeStrip, visiblePx, pickAt,
+    dashIcons, panel, pointAt, clientWindow, resizeCursor, thickness, CURSOR, POSITIONS, uiScale, W, H, pressKey} from './lib.js';
+
+// The hotspot of the cursor mutter really draws (arrow and resize cursors differ). The drawn cursor follows the
+// actor under the pointer one pointer event late, so the pointer is wiggled onto (x, y) first.
+const hot = () => String(global.backend.get_cursor_tracker().get_hot());
+async function drawnAt(x, y) {
+    await move(x + 1, y, 200);
+    await move(x, y, 500);
+    return hot();
+}
+// A stock modal dialog (like polkit's or the end-session one) with one button, also bound to Escape; closed when the test ends.
+function modalDialog() {
+    const d = new ModalDialog.ModalDialog(), st = {d, clicked: 0};
+    d.contentLayout.add_child(new St.Label({text: 'test dialog'}));
+    st.button = d.addButton({label: 'OK', key: Clutter.KEY_Escape, action: () => (st.clicked++, d.close(0))});
+    let gone = false;
+    d.connect('destroy', () => (gone = true));
+    defer(() => gone || d.close(0));
+    d.open();
+    return st;
+}
+// Press on the bottom bar's strip and drag to 70 px; the release is deferred.
+async function startDrag(E) {
+    await move(...resizeStrip('bottom'), 120);
+    defer(() => button(Clutter.BUTTON_PRIMARY, false));
+    await button(Clutter.BUTTON_PRIMARY, true);
+    await move(...pointAt('bottom', 70), 100);
+    ok(E._dragCover && E._thickness() === 70, 'dragging');
+}
+
+export const run = harness(async () => {
+    // ------------------------------------------------------------------ resize drag
+    await test('resize drag: cursor on the inner edge only, live thickness, clamped, ends on release', async () => {
+        for (const pos of POSITIONS) {
+            const E = await fresh({position: pos});
+            await move(...pointAt(pos, 25), 100);
+            eq(E._bar.cursor_type, CURSOR.INHERIT, `no resize cursor mid-bar ${pos}`);
+            await move(...pointAt(pos, 47), 150);
+            eq(E._bar.cursor_type, resizeCursor(pos), `resize cursor on the inner edge ${pos}`);
+            await button(Clutter.BUTTON_PRIMARY, true);
+            await move(...pointAt(pos, 80), 120);
+            eq(E._thickness(), 80, `thickness follows the pointer ${pos}`);
+            eq(rect(E._bar), expected(pos, 80).bar, `bar follows ${pos}`);
+            eq(workArea(), expected(pos, 80).wa, `work area follows ${pos}`);
+            eq(E._dash._maxHeight, 80 * uiScale(), 'dash icon budget follows');
+            await move(...pointAt(pos, 3), 120);
+            eq(E._thickness(), 32, `clamped low ${pos}`);
+            await move(...pointAt(pos, 700), 120);
+            eq(E._thickness(), 128, `clamped high ${pos}`);
+            await move(...pointAt(pos, 100), 120);
+            await button(Clutter.BUTTON_PRIMARY, false);
+            ok(!E._dragCover, 'drag ended');
+            eq(settings().get_int('thickness'), 100);
+            await move(...pointAt(pos, 130), 120);
+            eq(settings().get_int('thickness'), 100, `no resizing after release ${pos}`);
+            await parkPointer();
+            eq(E._bar.cursor_type, CURSOR.INHERIT, `cursor reset on leave ${pos}`);
+            await move(...pointAt(pos, 99), 100);
+            await button(Clutter.BUTTON_SECONDARY, true);
+            await button(Clutter.BUTTON_SECONDARY, false);
+            eq(settings().get_int('thickness'), 100, `a right-click on the edge does not resize ${pos}`);
+            E._menu.close(0);
+        }
+    });
+    await test('resize strip covers the whole inner edge over buttons; a click elsewhere on them still works', async () => {
+        for (const pos of ['bottom', 'left']) {
+            const E = await fresh({position: pos}), clock = panel().statusArea.dateMenu;
+            const along = pos === 'bottom' ? centre(clock)[0] : centre(clock)[1];
+            const spot = resizeStrip(pos, along);
+            const target = pickAt(...spot);
+            ok(target && target !== E._bar && E._bar.contains(target), `a bar child is under the strip at ${spot}: ${target}`);
+            await move(...spot, 150);
+            eq(E._bar.cursor_type, resizeCursor(pos), `resize cursor over the clock ${pos}`);
+            await button(Clutter.BUTTON_PRIMARY, true);
+            ok(E._dragCover, `press over the clock starts a drag ${pos}`);
+            await button(Clutter.BUTTON_PRIMARY, false);
+            ok(!E._dragCover && !panel().statusArea.dateMenu.menu.isOpen, `released; the calendar did not open ${pos}`);
+            await click(...centre(clock));
+            await sleep(400);
+            ok(panel().statusArea.dateMenu.menu.isOpen, `clicking the middle of the clock still opens the calendar ${pos}`);
+            panel().statusArea.dateMenu.menu.close(0);
+            await parkPointer();
+            const icon = dashIcons()[0];
+            await rclick(...centre(icon));
+            await sleep(400);
+            ok(icon._menu?.isOpen, `right-click on the middle of an app icon still opens its menu ${pos}`);
+            icon._menu.close(0);
+        }
+    });
+    await test('resize drag does not hide an auto-hide bar even when the pointer leaves it', async () => {
+        const E = await fresh({'auto-hide': true});
+        await sleep(900);
+        await move(...sliver('bottom'), 400);
+        await move(...resizeStrip('bottom'), 100);
+        await button(Clutter.BUTTON_PRIMARY, true);
+        ok(E._dragCover);
+        await move(960, 300, 100);   // far away: the bar is no longer hovered and thickness is clamped to 128
+        await sleep(1800);
+        ok(!E._slidOut && E._bar.translation_y === 0, 'still fully shown after 1.8 s mid-drag');
+        eq(visiblePx('bottom'), 128 * uiScale());
+        await button(Clutter.BUTTON_PRIMARY, false);
+        await sleep(1500);
+        ok(E._slidOut, 'hides once the drag is over');
+    });
+    await test('resize drag causes exactly one dconf write, at its end (no GSettings delay mode); one cut short by disable stores the last step', async () => {
+        const E = await fresh();
+        let writes = 0;
+        const id = prefs().connect('changed::thickness', () => writes++);
+        defer(() => prefs().disconnect(id));
+        await move(...resizeStrip('bottom'), 100);
+        await button(Clutter.BUTTON_PRIMARY, true);
+        for (const d of [55, 60, 70, 85, 100])
+            await move(...pointAt('bottom', d), 60);
+        eq(thickness('bottom'), 100, 'bar follows the pointer live');
+        eq(writes, 0, 'nothing is written while dragging');
+        await button(Clutter.BUTTON_PRIMARY, false);
+        eq([writes, prefs().get_int('thickness')], [1, 100], 'one write, at the release');
+        ok(!settings().get_has_unapplied(), 'nothing pending');
+        settings().set_string('position', 'bottom');
+        settings().set_boolean('auto-hide', true);
+        eq(prefs().get_boolean('auto-hide'), true, 'a write after the drag is stored');
+        settings().set_boolean('auto-hide', false);
+
+        await move(...pointAt('bottom', 99), 100);
+        await button(Clutter.BUTTON_PRIMARY, true);
+        await move(...pointAt('bottom', 60), 100);
+        ok(E._dragCover);
+        await disable();
+        await button(Clutter.BUTTON_PRIMARY, false);
+        eq(prefs().get_int('thickness'), 60, 'the last step before the disable was stored');
+    });
+    await test('resize drag grows the bar over a client window, and a lost release cannot leave it stuck', async () => {
+        for (const pos of ['bottom', 'right']) {
+            const E = await fresh({position: pos});
+            await clientWindow();   // maximized: the pointer leaves the bar for a Wayland client
+            await move(...resizeStrip(pos), 100);
+            await button(Clutter.BUTTON_PRIMARY, true);
+            for (const d of [55, 70, 90, 110])
+                await move(...pointAt(pos, d), 80);
+            eq(thickness(pos), 110, `bar grew while the pointer was over the window ${pos}`);
+            await button(Clutter.BUTTON_PRIMARY, false);
+            ok(!E._dragCover, `released over the window ${pos}`);
+            eq(prefs().get_int('thickness'), 110, `stored ${pos}`);
+
+            await move(...resizeStrip(pos, undefined, 110), 100);
+            await button(Clutter.BUTTON_PRIMARY, true);
+            ok(E._dragCover, `second drag ${pos}`);
+            // The release never arrived: a motion event without the button held.
+            const motion = {type: () => Clutter.EventType.MOTION, get_coords: () => pointAt(pos, 120), get_state: () => 0};
+            E._onStageEvent(global.stage, motion);
+            ok(!E._dragCover && E._bar.cursor_type === CURSOR.INHERIT, `button-less motion ends the drag ${pos}`);
+            await button(Clutter.BUTTON_PRIMARY, false);
+        }
+    });
+    // ------------------------------------------------------------------ grabs during a drag, and the drawn cursor
+    await test('a modal dialog opened mid-drag (polkit, end session) stays clickable; the drag ends at the next motion after it', async () => {
+        const E = await fresh();
+        await startDrag(E);
+        const st = modalDialog();
+        await sleep(600);
+        const [bx, by] = centre(st.button);
+        ok(pickAt(bx, by) !== E._dragCover, `the cover is not over the dialog's button (${pickAt(bx, by)})`);
+        await move(bx, by, 150);
+        await button(Clutter.BUTTON_PRIMARY, false, 200);   // goes to the dialog's grab: the drag cannot see it
+        await click(bx, by);
+        await sleep(300);
+        eq(st.clicked, 1, 'the dialog button got the click');
+        await move(960, 300, 150);
+        ok(!E._dragCover, 'the first motion after the dialog closed ended the drag');
+        eq(prefs().get_int('thickness'), 70, 'the drag value was stored');
+    });
+    await test('a modal dialog opened mid-drag and closed with Escape: the next motion ends the drag', async () => {
+        const E = await fresh();
+        await startDrag(E);
+        const st = modalDialog();
+        await sleep(600);
+        await button(Clutter.BUTTON_PRIMARY, false, 200);
+        await pressKey(Clutter.KEY_Escape);
+        await sleep(400);
+        eq([st.clicked, Main.modalCount], [1, 0], 'Escape closed the dialog');
+        await move(960, 500, 150);
+        ok(!E._dragCover, 'the drag ended');
+        eq(prefs().get_int('thickness'), 70, 'stored');
+    });
+    await test('the resize cursor is not drawn over a modal dialog or quick settings opened from the keyboard while the pointer is on the strip', async () => {
+        for (const [name, open, close] of [
+            ['dialog', () => modalDialog().d, d => d.close(0)],
+            ['quick settings', () => panel().toggleQuickSettings(), () => panel().statusArea.quickSettings.menu.close(0)]]) {
+            await fresh();
+            const arrow = await drawnAt(960, 400), resize = await drawnAt(...resizeStrip('bottom'));
+            ok(arrow !== resize, `the arrow (${arrow}) and resize (${resize}) cursors are told apart`);
+            const handle = open();
+            await sleep(600);
+            const drawn = await drawnAt(960, 400);
+            close(handle);
+            await sleep(300);
+            ok(drawn !== resize, `no resize cursor drawn while the ${name} has the grab (${drawn})`);
+        }
+    });
+    await test('a stage cursor set by other Shell code (the dwell-click crosshair) survives pointer motion, also over the strip', async () => {
+        const E = await fresh();
+        await move(900, 500, 100);
+        global.stage.cursor_type = CURSOR.CROSSHAIR;   // what pointerA11yTimeout.js does during a dwell gesture
+        defer(() => (global.stage.cursor_type = CURSOR.INHERIT));
+        await move(903, 502, 100);
+        eq(global.stage.cursor_type, CURSOR.CROSSHAIR, 'kept after motion');
+        await move(...resizeStrip('bottom'), 150);
+        eq(E._bar.cursor_type, resizeCursor('bottom'), 'the strip still shows the resize cursor');
+        await move(903, 502, 150);
+        eq(global.stage.cursor_type, CURSOR.CROSSHAIR, 'kept after a visit to the strip');
+    });
+    await test('no resize arrow is left drawn after a client window under the still pointer closes, or after a position change', async () => {
+        await fresh();
+        const resize = await drawnAt(...resizeStrip('bottom'));
+        const win = await clientWindow();
+        await drawnAt(...resizeStrip('bottom'));
+        await move(...pointAt('bottom', 60), 500);   // straight from the strip onto the window
+        win.kill();
+        await sleep(1500);
+        ok(hot() !== resize, `no resize arrow over the desktop once the window is gone (${hot()})`);
+        await drawnAt(...resizeStrip('bottom'));
+        settings().set_string('position', 'left');   // the bar moves away from under the still pointer
+        await sleep(1000);
+        ok(hot() !== resize, `no resize arrow over the old bar spot (${hot()})`);
+    });
+});

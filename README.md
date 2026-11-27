@@ -1,2 +1,69 @@
-# one-bar
-A GNOME Shell extension that merges the top panel and the dock into one Windows-like taskbar on any screen edge
+# One Bar
+
+A GNOME Shell 50 extension that merges the top panel and the dock into one bar on any screen edge
+(top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings + power icon]`.
+Optional auto-hide, an overflow tray for third-party indicators, and a clock bubble (hover the clock for 2 s).
+Tab moves focus through the whole bar, the Menu key opens its settings menu, Escape returns focus to the window; the top-left hot corner keeps working.
+- **Resize**: drag the bar's inner edge, or use the "Icon size" slider (the same setting, 32..128 px). Either way the bar
+  follows live and the setting is written to dconf once, when the drag ends (the slider's arrow keys and scroll steps write once per step). App icons, the panel's own icons, the clock
+  and the Activities dots all scale with the thickness (the accessibility text-scaling-factor is not followed).
+- **Clock**: in a vertical bar the clock wraps between words, and inside a word too wide for the bar (with seconds shown,
+  the time breaks after its last colon, e.g. `21:41:` / `09`), taking at most a quarter of the bar's length. A clock text
+  too long for the bar (e.g. from a clock extension) ends in "…", horizontally too.
+- **Settings**: right-click the empty bar, or press the Menu key while the bar has focus (there is no prefs window): "Minimize all windows" (every normal window of the
+  active workspace that can be minimized, fullscreen ones too), Position, "Show on" (primary display or a chosen active monitor),
+  Icon size, Auto-hide, Overflow tray, Clock bubble on hover. Vertical bars reorder app icons by drag.
+
+## Install
+1. Clone, symlink or copy this directory to `~/.local/share/gnome-shell/extensions/one-bar@user.local`, e.g.
+   `git clone https://github.com/shawnbale/one-bar ~/.local/share/gnome-shell/extensions/one-bar@user.local`.
+2. `glib-compile-schemas schemas/` inside it.
+3. Log out and in again on Wayland (new extensions are found at login), then `gnome-extensions enable one-bar@user.local`.
+
+Disable Ubuntu Dock / Dash-to-Dock while using it (a second dock). Package: `gnome-extensions pack --extra-source=widgets.js -f .` (a plain `pack` omits `widgets.js`), then
+`gnome-extensions install --force one-bar@user.local.shell-extension.zip` and log in again.
+Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, optionally
+`dconf reset -f /org/gnome/shell/extensions/one-bar/`.
+
+## What it touches
+- The extension itself writes only its own GSettings (`org.gnome.shell.extensions.one-bar`); no network,
+  no subprocesses, no files. The reused stock Dash still writes `org.gnome.shell favorite-apps` when you
+  pin, unpin or reorder icons, and the stock app grid then rewrites `org.gnome.shell app-picker-layout`.
+- Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50"]`).
+- `InjectionManager` patches of `DashIcon.popupMenu`, `Dash.handleDragOver` (vertical reordering), `Dash._adjustIconSize`
+  (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`:
+  installed on the shared classes but acting only on our own dash; removed on disable (the stock Dash's two label timers are cancelled
+  then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another extension
+  that patched the same methods after One Bar loses that patch when One Bar is disabled, until it is re-enabled itself.
+- The stock hot corners get their barrier size from us (the emptied `panelBox` would make it 0 px); Ctrl+Alt+Tab's
+  "Top Bar" entry is retargeted to the bar. Both are restored on disable.
+- The bar's font size is set from the thickness (thickness / 2.2 px: the theme's panel is 2.2em tall), so the theme's
+  em-sized icons, dots and clock scale with it. AppIndicator icons keep the Ubuntu AppIndicators extension's own icon-size setting.
+- A power icon is added to the quick-settings button; it shows only while the stock battery indicator does
+  (without a battery the stock button already shows this icon). It ends the group and the battery leads it;
+  disable puts the battery back last. In a vertical bar with Yaru, the charging/plugged-in battery glyph is shifted
+  left by 3/16 of its width, so the battery itself (not glyph plus bolt) lines up with the other icons.
+- The bar lives on the monitor chosen in "Show on" (the primary by default, and when the chosen one is unplugged);
+  a hidden (auto-hide) bar is clipped to a 1 px sliver so it never paints over a neighbouring monitor.
+- The overview's own dash is hidden while the extension runs, and again if another extension shows it (Ubuntu Dock's own dash is left alone).
+- An edge drag puts a transparent actor over the stage, below the modal dialogs, until the button is released (a client
+  window under the pointer would otherwise take the events; a dialog that opens mid-drag stays clickable); it also makes a
+  lost release harmless. The resize cursor is set on the bar only, never on the whole stage.
+- Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under fullscreen windows, as the stock panel does.
+- `disable()` undoes every change in reverse order (see `_do` in `extension.js`); a failing undo is logged
+  and the rest still run, and a throw during `enable()` rolls back the same way. Each undo is registered before its
+  change runs, so a change that throws halfway is undone too.
+
+## Files and tests
+- `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `schemas/`: the six settings. `SPEC.md`: the original design (partly historical).
+- `bash tests/run.sh [-v] [filter]` runs each `tests/*.test.js` in its own isolated headless gnome-shell (private
+  runtime dir and D-Bus session, in-memory GSettings; the live session is never touched). `filter` is a file-name
+  part or a test-name part (`a|b` = either). `ONEBAR_JOBS=n` caps the shells run at once (default 8; use 2-4 on a
+  small machine); `ONEBAR_TIMEOUT` is the per-file limit in seconds (420). A run fails on any FAIL, crash or timeout,
+  and on any gnome-shell error not on the short list of known Shell noise in `run.sh`; an error whose innermost stack
+  frame is in `extension.js` or `widgets.js` always fails it. `tests/run.sh --self-test` checks that log filter alone.
+- `login.test.js` starts the shell in ubuntu mode with One Bar already enabled (`login.keyfile`), like a real login;
+  `multimon.test.js` adds a second monitor; `tests/run.sh screenshots` also writes screenshots of every layout.
+
+## License
+GNU General Public License v3.0; see `LICENSE`.

@@ -1,0 +1,8 @@
+[org/gnome/shell]
+enabled-extensions=['one-bar@user.local']
+disabled-extensions=['ding@rastersoft.com','tiling-assistant@ubuntu.com','ubuntu-appindicators@ubuntu.com','snapd-prompting@canonical.com','snapd-search-provider@canonical.com','web-search-provider@ubuntu.com']
+favorite-apps=['org.gnome.Nautilus.desktop','org.gnome.TextEditor.desktop']
+[org/gnome/shell/extensions/one-bar]
+auto-hide=true
+position='right'
+thickness=32
