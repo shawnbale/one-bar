@@ -5,6 +5,7 @@
 #   create: first-time setup from the verified cloud image in $DIR/dl (see README): overlay disk, SSH key,
 #           cloud-init NoCloud seed (served once on 127.0.0.1), GNOME packages, then the clean snapshot 'ready'.
 #   start / stop: boot headless / shut down cleanly.   reset: (stopped) back to the 'ready' snapshot.
+#   update 'command': run a command on the clean snapshot, reboot, and make the result the new 'ready' snapshot.
 #   sync: copy the working tree (without .git) into the VM.   ssh [cmd]: a shell or command in the VM.
 #   run [-v] [filter]: back to the clean snapshot, boot, sync, run tests/run.sh in the VM (ONEBAR_JOBS=3), shut down;
 #           logs and screenshots come back to $DIR/results/. One VM at a time on the host (a lock in ~/VMs; 6 GB each).
@@ -22,16 +23,18 @@ fi
 case ${ONEBAR_VM:-fedora} in
 fedora) NAME=one-bar-fedora45 P=2251 IMG=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
     INSTALL='sudo dnf -y -q upgrade --refresh && sudo dnf -y -q group install gnome-desktop &&
-        sudo dnf -y -q install gjs gtk4 dbus-daemon glib2 rsync gnome-shell-extension-appindicator' ;;
+        sudo dnf -y -q install gjs gtk4 dbus-daemon glib2 rsync gnome-shell-extension-appindicator kernel-modules' ;;
 ubuntu) NAME=one-bar-ubuntu2610 P=2252 IMG=stonking-server-cloudimg-amd64.img   # (firefox- : no Firefox snap download)
     INSTALL='export DEBIAN_FRONTEND=noninteractive; sudo -E apt-get -q update && sudo -E apt-get -y -q full-upgrade &&
-        sudo -E apt-get -y -q install ubuntu-desktop-minimal gir1.2-gtk-4.0 libglib2.0-bin dbus-daemon rsync firefox-' ;;
+        sudo -E apt-get -y -q install ubuntu-desktop-minimal gir1.2-gtk-4.0 libglib2.0-bin dbus-daemon rsync linux-generic firefox-' ;;
 debian) NAME=one-bar-debian14 P=2253 IMG=debian-14-generic-amd64-daily.qcow2
     INSTALL='export DEBIAN_FRONTEND=noninteractive; sudo -E apt-get -q update && sudo -E apt-get -y -q full-upgrade &&
-        sudo -E apt-get -y -q install gnome-core gir1.2-gtk-4.0 libglib2.0-bin dbus-daemon rsync gnome-shell-extension-appindicator' ;;
+        sudo -E apt-get -y -q install gnome-core gir1.2-gtk-4.0 libglib2.0-bin dbus-daemon rsync gnome-shell-extension-appindicator linux-image-amd64 &&
+        sudo -E apt-get -y -q purge 'linux-image-*-cloud-amd64' linux-image-cloud-amd64' ;;   # (the cloud kernel has no sound drivers)
 opensuse) NAME=one-bar-tumbleweed P=2254 IMG=openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2
     INSTALL='sudo zypper -n -q dup && sudo zypper -n -q install -t pattern gnome_basic &&   # (no AppIndicator extension in Oss)
-        sudo zypper -n -q install gjs typelib-1_0-Gtk-4_0 glib2-tools dbus-1-daemon rsync gnome-text-editor nautilus' ;;
+        sudo zypper -n -q install gjs typelib-1_0-Gtk-4_0 glib2-tools dbus-1-daemon rsync gnome-text-editor nautilus &&
+        sudo zypper -n -q install --force-resolution kernel-default' ;;   # (kernel-default-base has no sound drivers)
 arch) NAME=one-bar-arch P=2255 IMG=Arch-Linux-x86_64-cloudimg-20261115.625457.qcow2
     INSTALL='sudo pacman -Syu --noconfirm --needed gnome gjs gtk4 rsync gnome-shell-extension-appindicator &&
         sudo systemctl enable sshd && sudo systemctl disable systemd-time-wait-sync' ;;   # (cloud-init only started sshd;
@@ -82,6 +85,10 @@ create)
     vm "cloud-init status --wait >/dev/null; $INSTALL && sudo systemctl set-default multi-user.target &&
         sudo touch /etc/cloud/cloud-init.disabled && gnome-shell --version"   # (its datasource timeouts would hold sshd back)
     stop; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
+update)   # update 'command': on the clean snapshot, run the command (network on), reboot, then retake the snapshot
+    lock; desktop_open && { echo "a VM desktop window is open: stop it first" >&2; exit 1; }
+    stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; vm "$2"; stop; start; stop
+    qemu-img snapshot -d ready "$DIR/disk.qcow2"; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
 start) start ;;
 stop) lock; stop ;;
 reset) running && { echo "stop the VM first" >&2; exit 1; }; qemu-img snapshot -a ready "$DIR/disk.qcow2" ;;
@@ -111,5 +118,5 @@ sudo systemctl set-default graphical.target
 EOF
     stop; : >"$DIR/desktop"
     AUDIO=pipewire qemu -vga virtio -display gtk,zoom-to-fit=on -daemonize && wait_ssh && echo "GNOME is starting in the QEMU window (logged in as onebar)" ;;
-*) sed -n '2,15p' "$0"; exit 2 ;;
+*) sed -n '2,16p' "$0"; exit 2 ;;
 esac
