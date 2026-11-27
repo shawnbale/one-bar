@@ -19,7 +19,7 @@ start() {   # start [extra qemu args]
     running && return
     qemu-system-x86_64 -name one-bar-f45 -enable-kvm -cpu host -smp 6 -m 6G -drive file="$DIR/disk.qcow2",if=virtio \
         -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:"$PORT"-:22 -display none -serial file:"$DIR/serial.log" \
-        -daemonize -pidfile "$DIR/qemu.pid" "$@"
+        -daemonize -pidfile "$DIR/qemu.pid" "$@" 9>&-   # 9>&-: qemu must not inherit the run lock
     for _ in $(seq 90); do vm true 2>/dev/null && return; sleep 2; done
     echo "VM did not answer on SSH (see $DIR/serial.log)" >&2; exit 1
 }
