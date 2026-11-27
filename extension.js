@@ -21,7 +21,7 @@
 //
 // Private GNOME Shell internals touched (these may break on other Shell versions):
 //   Main.panel._leftBox / _centerBox / _rightBox;
-//   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry to our bar);
+//   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry's root and proxy to our bar);
 //   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, at most a
 //     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
 //   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
@@ -45,6 +45,7 @@
 //     DashItemContainer.showLabel), all acting on our dash only. DashIcon inherits popupMenu from AppIcon:
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
+//   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
 //   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -132,7 +133,8 @@ export default class OneBar extends Extension {
             this._on(Main.extensionManager, 'extension-state-changed', hideDash);
             // Ctrl+Alt+Tab "Top Bar" should focus our bar, not the off-stage panel.
             const tabItem = Main.ctrlAltTabManager._items.find(i => i.root === panel) ?? {};
-            this._do(() => (tabItem.root = this._bar), () => (tabItem.root = panel));
+            // (popup() lists only items whose proxy is mapped, so the proxy follows too.)
+            this._do(() => (tabItem.root = tabItem.proxy = this._bar), () => (tabItem.root = tabItem.proxy = panel));
 
             // Stock app icon menus, but opening away from the bar; labels beside the bar; icons sized to the thickness.
             // popupMenu is inherited from AppIcon; inject.clear() restores it as DashIcon's own property, which would
@@ -352,7 +354,8 @@ export default class OneBar extends Extension {
                 this._apply();
             }
         });
-        const sync = () => (slider.value = (this._thickness() - MIN_PX) / (MAX_PX - MIN_PX));
+        // (Stock step() continues from _unsnappedValue, which only drags reset: clear it, or a step after an outside change jumps.)
+        const sync = () => (slider._unsnappedValue = null, slider.value = (this._thickness() - MIN_PX) / (MAX_PX - MIN_PX));
         this._settings.connectObject('changed::thickness', sync, slider);   // slider owns the handler
         sync();
         menu.addMenuItem(sizeItem);

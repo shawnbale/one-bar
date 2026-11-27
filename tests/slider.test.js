@@ -60,7 +60,6 @@ export const run = harness(async () => {
         await key(Clutter.KEY_Left);
         near(t() - 48, 9.6, 1, 'RTL: Left grows');
         slider.set_text_direction(Clutter.TextDirection.LTR);
-        // (Not set_int() then a key: Slider.step() goes on from its own unsnapped value, which a programmatic value does not reset.)
         for (let i = 0; i < 12; i++)
             await key(Clutter.KEY_Right);
         eq(t(), 128, 'Right clamps at the maximum');
@@ -71,6 +70,23 @@ export const run = harness(async () => {
             await key(Clutter.KEY_Right);
         eq(t(), 32, 'RTL: Right clamps at the minimum');
         eq(rect(E._bar)[3], 32 * uiScale(), 'the bar follows');
+    });
+
+    await test('Icon size slider: a step after an outside thickness change starts from the new thickness', async () => {
+        const E = await fresh({thickness: 48}), slider = await openMenu(E);
+        slider.get_parent().grab_key_focus();
+        await sleep(100);
+        const t = () => settings().get_int('thickness');
+        await pressKey(Clutter.KEY_Right);
+        settings().set_int('thickness', 125);
+        await sleep(100);
+        await pressKey(Clutter.KEY_Right);
+        eq(t(), 128, 'Right after an outside change to 125 clamps at 128');
+        settings().set_int('thickness', 40);
+        await sleep(100);
+        await move(...centre(slider), 100);
+        await scroll(Clutter.ScrollDirection.UP);
+        near(t(), 40 + 1.92, 1, 'a wheel notch continues from 40');
     });
 
     await test('Icon size slider: a wheel notch over the slider moves the thickness, one dconf write each', async () => {
