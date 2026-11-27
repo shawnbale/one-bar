@@ -33,7 +33,9 @@ opensuse) NAME=one-bar-tumbleweed P=2254 IMG=openSUSE-Tumbleweed-Minimal-VM.x86_
     INSTALL='sudo zypper -n -q dup && sudo zypper -n -q install -t pattern gnome_basic &&   # (no AppIndicator extension in Oss)
         sudo zypper -n -q install gjs typelib-1_0-Gtk-4_0 glib2-tools dbus-1-daemon rsync gnome-text-editor nautilus' ;;
 arch) NAME=one-bar-arch P=2255 IMG=Arch-Linux-x86_64-cloudimg-20261115.625457.qcow2
-    INSTALL='sudo pacman -Syu --noconfirm --needed gnome gjs gtk4 rsync gnome-shell-extension-appindicator' ;;
+    INSTALL='sudo pacman -Syu --noconfirm --needed gnome gjs gtk4 rsync gnome-shell-extension-appindicator &&
+        sudo systemctl enable sshd && sudo systemctl disable systemd-time-wait-sync' ;;   # (cloud-init only started sshd;
+    # with no network, time-sync.target never comes, and pacman-init, ordered after it, holds sshd back on every boot)
 *) echo "ONEBAR_VM is fedora, ubuntu, debian, opensuse, arch or all" >&2; exit 2 ;;
 esac
 DIR=${ONEBAR_VM_DIR:-$HOME/VMs/$NAME} PORT=${ONEBAR_VM_PORT:-$P}
@@ -76,7 +78,8 @@ create)
     python3 -I -m http.server 8251 --bind 127.0.0.1 --directory "$DIR/seed" >/dev/null 2>&1 & HTTP=$!
     trap 'kill $HTTP 2>/dev/null; stop || true' EXIT   # also when create fails: no seed server, no VM left running
     NET= start -smbios 'type=1,serial=ds=nocloud;s=http://10.0.2.2:8251/'; kill $HTTP
-    vm "cloud-init status --wait >/dev/null; $INSTALL && sudo systemctl set-default multi-user.target && gnome-shell --version"
+    vm "cloud-init status --wait >/dev/null; $INSTALL && sudo systemctl set-default multi-user.target &&
+        sudo touch /etc/cloud/cloud-init.disabled && gnome-shell --version"   # (its datasource timeouts would hold sshd back)
     stop; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
 start) start ;;
 stop) lock; stop ;;
