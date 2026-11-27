@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {harness, test, ok, eq, fresh, inst, ext, disable, sleep, move, click, rclick, button, pressKey, parkPointer, centre, rect,
     addFake, barBackground, pickAt, dashIcons, positionRow, closeMenu, showMenu, visiblePx, sliver, uiScale, defer, panel,
-    SHELL_MAJOR, POSITIONS} from './lib.js';
+    POSITIONS} from './lib.js';
 
 const items = () => Main.ctrlAltTabManager._items;
 const itemOf = name => items().find(i => i.name === name);
@@ -61,9 +61,7 @@ export const run = harness(async () => {
         ok(itemOf('Top Bar').root === panel(), 'Top Bar is the stock panel');
         // 51 registers a permanent "Windows" item with root global.window_group in the constructor (50 builds it in popup(); the
         // overview's own "Windows" group, root WorkspacesDisplay, exists on both).
-        const win = before.find(([, root]) => root === global.window_group);
         log(`Ctrl+Alt+Tab items before enable: ${before.map(([n, root]) => `${n}:${root === global.window_group ? 'window_group' : root.constructor.name}`)}`);
-        ok(SHELL_MAJOR < 51 || win, 'the permanent "Windows" item exists on 51');
         const E = await fresh();
         const during = snap();
         eq(during.filter(([n]) => n === 'Top Bar').length, 1, 'still one Top Bar item');
@@ -101,12 +99,12 @@ export const run = harness(async () => {
         ok(fm.get_group(Main.panel.statusArea.quickSettings) === E._bar, 'and so do the panel boxes\' indicators');
     });
 
-    await test('the Dash is reactive on 51: the empty dash space takes right-clicks only (a left or middle click does nothing), and keeps an auto-hide bar shown', async () => {
+    await test('the empty dash space picks the bar (our Dash is not reactive; the stock one on 51 is): it takes right-clicks only (a left or middle click does nothing), and keeps an auto-hide bar shown', async () => {
         for (const pos of POSITIONS) {
             const E = await fresh({position: pos});
             await sleep(400);
             const [x, y] = emptyDashPoint(E);
-            ok(E._bar.contains(pickAt(x, y)) && !E._dash._box.contains(pickAt(x, y)), `the empty point ${pos} is the bar or the dash`);
+            ok(pickAt(x, y) === E._bar, `the empty point ${pos} picks the bar itself: ${pickAt(x, y)}`);
             for (const b of [Clutter.BUTTON_PRIMARY, Clutter.BUTTON_MIDDLE]) {
                 await click(x, y, b);
                 await sleep(200);

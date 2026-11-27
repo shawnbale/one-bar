@@ -136,5 +136,5 @@ for f in "${files[@]}"; do
   [ "$fl" -gt 0 ] && status=1
 done
 [ "$tp" -eq 0 ] && { echo "no tests ran (bad filter?)"; status=1; }
-echo "total: $tp PASS, $tf FAIL, $ts SKIP in $((SECONDS - START)) s   (logs and screenshots: $OUT/<file>/)"
+echo "total: $tp PASS, $tf FAIL, $ts SKIP in $((SECONDS - START)) s with $(gnome-shell --version)   (logs and screenshots: $OUT/<file>/)"
 exit $status

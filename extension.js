@@ -45,6 +45,8 @@
 //     DashItemContainer.showLabel), all acting on our dash only. DashIcon inherits popupMenu from AppIcon:
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
+//   (Next-port risk: the key-press-event / captured-event connections on the bar and the stage, which 51's Shell no longer
+//     uses itself, are the likeliest GNOME 52 break; they still work on 50 and 51.)
 //   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
 //   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
 import Clutter from 'gi://Clutter';
@@ -110,7 +112,8 @@ export default class OneBar extends Extension {
                 ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash[k] > 0 && GLib.source_remove(this._dash[k]));
                 this._dash.destroy();
             });
-            this._dash.set({x_expand: true, y_expand: true, clip_to_allocation: true});   // too many icons must not paint over the clock
+            // (Too many icons must not paint over the clock. 51's Dash is reactive, so overview clicks don't fall through: here it would cover the bar's empty space.)
+            this._dash.set({x_expand: true, y_expand: true, clip_to_allocation: true, reactive: false});
             // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would never leave it.
             this._do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
                 () => global.focus_manager.remove_group(this._bar));
@@ -219,8 +222,7 @@ export default class OneBar extends Extension {
             };
             const alignBattery = () => this._alignBattery();
             const hookSystem = () => qs._system && (this._on(qs._system._systemItem.powerToggle, 'notify::visible', syncPowerIcon),
-                this._on(qs._system._indicator, 'notify::gicon', alignBattery, 'notify::width', alignBattery), alignBattery(),
-                syncPowerIcon());
+                this._on(qs._system._indicator, 'notify::gicon', alignBattery, 'notify::width', alignBattery), alignBattery());
             this._on(St.Settings.get(), 'notify::gtk-icon-theme', alignBattery);
             this._do(() => qs._indicators.add_child(powerIcon = new St.Icon({icon_name: 'system-shutdown-symbolic',
                 style_class: 'system-status-icon', visible: false})),
@@ -230,13 +232,14 @@ export default class OneBar extends Extension {
                     qs._indicators.set_child_above_sibling(qs._system, null);
             });
             hookSystem();
+            syncPowerIcon();
             // Watch the privacy indicators, now and as they land (only those: each watch adds an undo, and other
             // extensions' indicators may come and go many times). Quick settings sets qs._camera etc. before adding them.
             this._privacyIndicators().forEach(watchVisible);
             this._on(qs._indicators, 'child-added', (_box, child) => (this._privacyIndicators().includes(child) && watchVisible(child),
                 child === qs._system && hookSystem(),
                 child instanceof St.BoxLayout && (child.orientation = qs._indicators.orientation),   // a late indicator stacks too
-                syncPowerIcon()));   // keep the power glyph last
+                syncPowerIcon()));   // after hookSystem(): once per arrival; keeps the power glyph last
 
             // The undos go first: _apply() may throw halfway, after it created the tray. One undo per step, so one that
             // throws does not skip the others; popped last first: _endDrag, tray, bubble, orientation, popup sides, and
@@ -346,12 +349,9 @@ export default class OneBar extends Extension {
         slider.x_expand = true;
         sizeItem.add_child(sizeItem.label = new St.Label({text: 'Icon size', y_align: Clutter.ActorAlign.CENTER}));   // .label, like PopupMenuItem
         sizeItem.add_child(slider);
-        // Arrow keys: 0.1 per press, as the stock slider does. (51's Slider takes its keys from a binding pool that a
-        // forwarded event doesn't reach; step() is on both.)
-        sizeItem.connect('key-press-event', (_item, e) => {
-            const dir = {[Clutter.KEY_Right]: 1, [Clutter.KEY_Left]: -1}[e.get_key_symbol()];
-            return dir ? (slider.step(5 * dir * (slider.get_text_direction() === Clutter.TextDirection.RTL ? -1 : 1)), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE;
-        });
+        // The slider takes the key focus itself and handles Left/Right (as 51's quick sliders do); the row shows it.
+        sizeItem.can_focus = false;
+        slider.connectObject('key-focus-in', () => (sizeItem.active = true), 'key-focus-out', () => (sizeItem.active = false), sizeItem);
         // A pointer drag moves the bar live and writes dconf once, at its end; arrow keys write at once.
         slider.connect('drag-begin', () => (this._liveThickness = this._thickness()));
         slider.connect('drag-end', () => this._commitThickness());
@@ -632,8 +632,8 @@ export default class OneBar extends Extension {
             Main.uiGroup.insert_child_below(this._dragCover = new St.Widget({reactive: true, cursor_type: this._bar.cursor_type,
                 width: global.stage.width, height: global.stage.height}), Main.layoutManager.modalDialogGroup);
             return Clutter.EVENT_STOP;
-        } else if (type === BUTTON_PRESS && e.get_button() === 3 && (target === bar || target === this._dash)) {
-            // Right-click only counts on the bar background (51's Dash is reactive and covers its empty space), not on an indicator or app icon.
+        } else if (type === BUTTON_PRESS && e.get_button() === 3 && target === bar) {
+            // Right-click only counts on the bar background, not on an indicator or app icon.
             this._menu.setSourceAlignment(dx ? (y - bar.y) / bar.height : (x - bar.x) / bar.width);
             this._menu.toggle();
             return Clutter.EVENT_STOP;

@@ -10,17 +10,13 @@ import St from 'gi://St';
 
 import {Dash, DashIcon, DashItemContainer} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
-import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
 export const UUID = 'one-bar@user.local';
 export const W = 1920, H = 1080;
 export const POSITIONS = ['bottom', 'top', 'left', 'right'];
 export const sleep = ms => Scripting.sleep(ms);
-// The Shell's major version (50, 51, ...).
-export const SHELL_MAJOR = parseInt(PACKAGE_VERSION);
 
 // ---------------------------------------------------------------- assertions and runner
 export function ok(cond, msg = 'assertion failed') {
@@ -149,10 +145,10 @@ export async function disable() {
 }
 
 // ---------------------------------------------------------------- menus without animation
-// PopupMenu open()/close() take a boolean-ish `animate` on 50 and a `{animate}` object on 51 (where a boolean or 0 means
-// the default, i.e. animated). `{animate: false}` is "none" on both for every menu class but PopupSubMenu on 50, where
-// any object is truthy and animates: these helpers pick the argument that means "no animation" for the menu and the version.
-const noAnimation = menu => (SHELL_MAJOR < 51 && menu instanceof PopupMenu.PopupSubMenu ? false : {animate: false});
+// PopupMenu open()/close() take a boolean-ish `animate` on 50 (one parameter: false means none, any object animates in a
+// PopupSubMenu) and a `{animate}` object on 51 (`open(params = {})`: no counted parameter; a boolean or 0 there means the
+// default, i.e. animated). The parameter count tells them apart, so this picks the argument that means "no animation".
+const noAnimation = menu => (menu.open.length ? false : {animate: false});
 // Show or hide `menu` at once, in this frame. Not for ModalDialog (its close() takes a timestamp).
 export const showMenu = menu => menu.open(noAnimation(menu));
 export const closeMenu = menu => menu.close(noAnimation(menu));

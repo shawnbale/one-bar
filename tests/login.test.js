@@ -5,7 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import Clutter from 'gi://Clutter';
 
-import {harness, startup, SHELL_MAJOR, test, ok, eq, near, inst, ext, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
+import {harness, startup, test, ok, eq, near, inst, ext, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
     resizeStrip, thickness, rect, uiScale, dashIcons, span, skip, hasExtension} from './lib.js';
 
 const DOCK = 'ubuntu-dock@ubuntu.com';
@@ -24,7 +24,8 @@ export const run = harness(async () => {
         ok(startup.panelOut && inst()._bar.mapped && !startup.startingUp, 'the bar replaced the panel when the startup animation finished');
         // GNOME 51 starts every session in the overview (50 on Ubuntu starts on the desktop): then the bar was enabled
         // while the startup overview ran, and has to hold up there.
-        eq(startup.overview, SHELL_MAJOR >= 51, `a ${SHELL_MAJOR} session starts in the overview: ${startup.overview}`);
+        const gs = global.settings;   // 51 dropped the key and always starts in the overview; 50 follows it (Ubuntu's schema override: false)
+        eq(startup.overview, !gs.settings_schema.has_key('start-in-overview') || gs.get_boolean('start-in-overview'), `startup overview: ${startup.overview}`);
         if (startup.overview) {
             eq(visiblePx('right'), 32, 'the startup overview holds the auto-hide bar');
             overviewDashGone();   // the stock dash is hidden before the user sees the startup overview

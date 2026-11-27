@@ -2,6 +2,7 @@
 // settings shortcuts revealing an auto-hidden bar.
 import Clutter from 'gi://Clutter';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
 import {harness, closeMenu, test, ok, eq, defer, fresh, inst, sleep, pressKey, panel, visiblePx, parkPointer, settings, dashIcons} from './lib.js';
 
@@ -120,6 +121,7 @@ export const run = harness(async () => {
         for (let i = 0; i < all.length && name(row()) !== 'Icon size'; i++)
             await pressKey(Clutter.KEY_Down);
         eq(name(row()), 'Icon size', 'the slider row has key focus');
+        ok(global.stage.key_focus instanceof Slider && row().has_style_pseudo_class('selected'), 'the slider has the key focus and its row shows the selected highlight');
         await pressKey(Clutter.KEY_Right);
         ok(settings().get_int('thickness') > 48, `Right on the slider row grows the bar: ${settings().get_int('thickness')}`);
         await pressKey(Clutter.KEY_Left);
@@ -127,6 +129,7 @@ export const run = harness(async () => {
         eq(name(row()), 'Icon size', 'the focus stays on the slider row');
         await pressKey(Clutter.KEY_Down);
         eq(name(row()), 'Auto-hide', 'Down leaves the slider row for the first switch');
+        ok(!rows.find(r => name(r) === 'Icon size').has_style_pseudo_class('selected'), 'and the slider row is no longer highlighted');
         await pressKey(Clutter.KEY_space);
         ok(settings().get_boolean('auto-hide'), 'Space toggled the switch');
         await pressKey(Clutter.KEY_space);

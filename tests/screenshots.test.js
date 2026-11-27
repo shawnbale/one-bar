@@ -6,9 +6,10 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
 import {harness, closeMenu, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
-    barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale, SHELL_MAJOR} from './lib.js';
+    barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale} from './lib.js';
 
 const P = () => Main.panel;
 const shot = async name => ok(Gio.File.new_for_path(await screenshot(name)).query_exists(null), name);
@@ -25,7 +26,7 @@ async function shotWithGeometry(name, E, extra = {}) {
     };
     const text = P.dateMenu._clockDisplay.clutter_text;
     const m = {
-        shell: SHELL_MAJOR, iconTheme: St.Settings.get().gtk_icon_theme, scale: uiScale(), position: E._side, thickness: E._thickness(),
+        shell: PACKAGE_VERSION, iconTheme: St.Settings.get().gtk_icon_theme, scale: uiScale(), position: E._side, thickness: E._thickness(),
         bar: R(E._bar), dash: R(E._dash), box: R(E._dash._box), showApps: R(E._dash._showAppsIcon), iconSize: E._dash.iconSize,
         icons: icons.length, iconsInside: icons.filter(inside).length, firstIcon: R(icons[0]), lastIcon: R(icons.at(-1)),
         activities: R(P.activities.container), clock: R(P.dateMenu.container), clockText: R(P.dateMenu._clockDisplay),

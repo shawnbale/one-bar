@@ -26,8 +26,8 @@ export const run = harness(async () => {
     // A failed test must not leave the virtual button pressed for the next one.
     const release = () => button(Clutter.BUTTON_PRIMARY, false);
     await test('Icon size slider: Left/Right arrow keys change the thickness, clamped to 32..128', async () => {
-        const E = await fresh({thickness: 48}), slider = await openMenu(E), item = slider.get_parent();
-        item.grab_key_focus();
+        const E = await fresh({thickness: 48}), slider = await openMenu(E);
+        slider.grab_key_focus();
         await sleep(100);
         const key = pressKey;
         await key(Clutter.KEY_Right);
@@ -44,8 +44,8 @@ export const run = harness(async () => {
     });
 
     await test('Icon size slider: one arrow key is the stock tenth of the range, mirrored under RTL, and Right at the top stops at 128', async () => {
-        const E = await fresh({thickness: 48}), slider = await openMenu(E), item = slider.get_parent(), key = pressKey;
-        item.grab_key_focus();
+        const E = await fresh({thickness: 48}), slider = await openMenu(E), key = pressKey;
+        slider.grab_key_focus();
         await sleep(100);
         const t = () => settings().get_int('thickness');
         await key(Clutter.KEY_Right);
@@ -74,7 +74,7 @@ export const run = harness(async () => {
 
     await test('Icon size slider: a step after an outside thickness change starts from the new thickness', async () => {
         const E = await fresh({thickness: 48}), slider = await openMenu(E);
-        slider.get_parent().grab_key_focus();
+        slider.grab_key_focus();
         await sleep(100);
         const t = () => settings().get_int('thickness');
         await pressKey(Clutter.KEY_Right);
