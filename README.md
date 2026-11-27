@@ -78,8 +78,8 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   from cloud-images.ubuntu.com/stonking/current/ and `/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg`
   (`gpg --verify`, `sha256sum -c`). Then `tests/vm.sh create` once (overlay disk, SSH key, cloud-init, the GNOME packages,
   snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to that snapshot, boots it, syncs the tree in and runs
-  `tests/run.sh` there (3 shells at once, one run at a time; logs and screenshots come back to `results/`);
-  `tests/vm.sh stop` shuts it down (`start`, `reset`, `sync` and `ssh` are there too; `tests/vm.sh` alone prints the usage).
+  `tests/run.sh` there (3 shells at once, one run at a time; logs and screenshots come back to `results/`), then shuts
+  it down; `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync` and `ssh` are there too; `tests/vm.sh` alone prints the usage).
   The guest has no network besides that SSH port (QEMU's `restrict=on`: no Internet, no host services; only `create` lifts it
   for the package install). Run one VM at a time on a 16 GB machine (each takes 6 GB).
 - To try One Bar by hand on GNOME 51: `tests/vm.sh desktop` (or `ONEBAR_VM=ubuntu tests/vm.sh desktop`) resets the VM, installs

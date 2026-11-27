@@ -5,8 +5,8 @@
 #           cloud-init NoCloud seed (served once on 127.0.0.1), GNOME packages, then the clean snapshot 'ready'.
 #   start / stop: boot headless / shut down cleanly.   reset: (stopped) back to the 'ready' snapshot.
 #   sync: copy the working tree (without .git) into the VM.   ssh [cmd]: a shell or command in the VM.
-#   run [-v] [filter]: back to the clean snapshot, boot, sync, run tests/run.sh in the VM (ONEBAR_JOBS=3); logs and
-#           screenshots come back to $DIR/results/. One run at a time (a lock in $DIR); stop waits for it too.
+#   run [-v] [filter]: back to the clean snapshot, boot, sync, run tests/run.sh in the VM (ONEBAR_JOBS=3), shut down;
+#           logs and screenshots come back to $DIR/results/. One run at a time (a lock in $DIR); stop waits for it too.
 #   desktop: back to the clean snapshot, install this tree's One Bar for the 'onebar' user (enabled; Ubuntu Dock off),
 #           GDM logs it in automatically (no password exists; no lock screen), and the VM opens in a QEMU window.
 #           run refuses to reset a VM whose desktop window is open; stop (or closing the window) ends it.
@@ -74,7 +74,7 @@ run)
     stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; sync_tree
     st=0; vm "rm -rf out; mkdir out; cd one-bar && ONEBAR_TMP=~/out ONEBAR_JOBS=3 bash tests/run.sh $(printf '%q ' "$@")" || st=$?
     mkdir -p "$DIR/results"; rsync -a --safe-links --delete -e "ssh ${SSHOPT[*]}" onebar@127.0.0.1:out/ "$DIR/results/"
-    echo "(VM logs and screenshots copied to $DIR/results/)"; exit $st ;;
+    stop; echo "(VM logs and screenshots copied to $DIR/results/; the VM is shut down)"; exit $st ;;
 desktop)
     lock; stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; sync_tree
     vm 'bash -s' <<'EOF'
