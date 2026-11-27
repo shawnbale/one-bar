@@ -327,7 +327,7 @@ export function snapshot() {
         wrap: text.line_wrap, align: text.line_alignment, clockH: clock.height,
         clockPrefH: clock.get_preferred_height(-1),
         arrows: Object.entries(P.statusArea).map(([k, i]) => [k, i.menu?._boxPointer?._arrowSide]),
-        aligns: Object.entries(P.statusArea).map(([k, i]) => [k, i?.get_first_child()?.x_align]), clockText: clock._clockDisplay.text,
+        aligns: Object.entries(P.statusArea).map(([k, i]) => [k, i?.get_first_child()?.x_align]), clockIsStock: clock._clockDisplay.text === clock._clock.clock,   // (not the text itself: it changes with the minute)
         workArea: workArea(), uiKids: Main.uiGroup.get_n_children(), tracked: lm._trackedActors.length,
         cursor: global.stage.cursor_type, modal: Main.modalCount,
         overviewDash: [Main.overview.dash.visible, Main.overview.dash.natural_height_set],

@@ -401,9 +401,10 @@ export const run = harness(async () => {
         await disable();
         await sleep(300);
         eq(errors, [], 'no failing undo');
-        same(base, 'with Activities gone', ['boxKids', 'arrows']);
+        same(base, 'with Activities gone', ['boxKids', 'arrows', 'aligns']);
         eq(snapshot().boxKids.slice(1), base.boxKids.slice(1), 'centre and right boxes');
         eq(snapshot().arrows, base.arrows.filter(([k]) => k !== 'activities'), 'stock menu arrows');
+        eq(snapshot().aligns, base.aligns.filter(([k]) => k !== 'activities'), 'indicator alignments');
     });
     await test('disable() with the system indicator not yet in the quick-settings box does not reorder it', async () => {
         await fresh();

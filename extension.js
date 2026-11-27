@@ -23,10 +23,13 @@
 // Private GNOME Shell internals touched (these may break on other Shell versions):
 //   Main.panel._leftBox / _centerBox / _rightBox;
 //   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry's root and proxy to our bar);
+//   statusArea.dateMenu._clock (its WallClock: the clock text, shown without the 12-hour figure-space pad in a vertical bar);
 //   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, at most a
 //     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
 //   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
-//   statusArea.quickSettings._indicators (orientation, x_align; our power icon is added to it, and it is reordered so
+//   every statusArea button's first child (x_align: centred in a vertical bar, so each indicator's glyph is; the clock's and
+//     Activities' are left alone);
+//   statusArea.quickSettings._indicators (orientation; our power icon is added to it, and it is reordered so
 //     the power glyph ends the group) / ._system (the stock system indicator: with a battery it goes before ._brightness
 //     and our icon, shown only then, ends the group; without one it shows the power glyph itself and ends the group)
 //     / ._system._systemItem.powerToggle (the battery toggle: our icon follows its visibility) / ._system._indicator
@@ -177,7 +180,11 @@ export default class OneBar extends Extension {
             this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
             this._on(ctx, 'changed', () => this._apply());
-            this._boxes.forEach(b => this._on(b, 'child-added', () => this._setPopupSides(this._side)));
+            this._boxes.forEach(b => this._on(b, 'child-added', () => (this._setPopupSides(this._side), this._centreIndicators(this._vertical))));
+            // The stock panel's 'overview' look (transparent in the overview): the bar is #panel too, so the theme does the rest.
+            this._on(Main.overview, 'showing', () => this._bar.add_style_pseudo_class('overview'),
+                'hiding', () => this._bar.remove_style_pseudo_class('overview'));
+            panel.has_style_pseudo_class('overview') && this._bar.add_style_pseudo_class('overview');
             // Icons must fit the dash's real length, not the whole monitor.
             // (vertical bar: the dash then runs along y.)
             this._on(this._dash._box, 'child-added', () => this._sizeSeparator());   // the stock dash creates it icon-tall
@@ -186,7 +193,7 @@ export default class OneBar extends Extension {
             // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
             this._on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
             // A wrapped (vertical) clock changes height when its text does (format settings).
-            this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', () => this._edgeDir[0] && this._setOrientation(true));
+            this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', () => this._vertical && this._setOrientation(true));
             this._on(this._bar, 'key-press-event', (_bar, e) => {
                 if (e.get_key_symbol() !== Clutter.KEY_Escape)
                     return Clutter.EVENT_PROPAGATE;
@@ -497,6 +504,12 @@ export default class OneBar extends Extension {
         this._alignBattery();
         // The theme sizes its panel and icons in em: a font size of thickness/PANEL_EM scales them all.
         this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;`;
+        // The stock 12-hour clock pads a one-digit hour with a figure space (a digit wide, invisible): a wrapped line would
+        // start with it and look off-centre. A vertical bar shows the clock's text without it, otherwise the stock text (the
+        // stock binding's next tick comes back through notify::text).
+        const label = clock._clockDisplay, stock = clock._clock.clock, shown = vertical ? stock.replaceAll('\u2007', '') : stock;
+        if (label.text !== shown)
+            label.text = shown;
         // Wrapped at words, and inside a word too long for the bar's width (no single line spills out sideways).
         text.set({line_wrap: vertical, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
         // Wrapped, the clock is taller; its button ignores the width when sizing its height. Measured unellipsized, it gets
@@ -506,8 +519,7 @@ export default class OneBar extends Extension {
         const [, need] = vertical ? clock.get_first_child().get_preferred_height(this._bar.width - 2 * clock._minHPadding) : [];
         clock.set_height(vertical ? Math.min(need, this._bar.height / 4) : -1);
         text.ellipsize = vertical && need <= this._bar.height / 4 ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
-        // Packed to its natural width and centred: filling the button's width would leave each icon at the start of its box.
-        Main.panel.statusArea.quickSettings._indicators.x_align = vertical ? Clutter.ActorAlign.CENTER : FILL;
+        this._centreIndicators(vertical);
         // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
         for (const a of [box, this._dash._showAppsIcon])
             a.set({x_expand: vertical, y_expand: !vertical});
@@ -516,6 +528,14 @@ export default class OneBar extends Extension {
         this._sizeSeparator();
         // (Only an expanding container honours START in the dash's BinLayout.)
         container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
+    }
+
+    // Packed to its natural width and centred: filling the button's width would leave each icon at the start of its box
+    // (quick settings' icons, and an AppIndicator's box). The clock and Activities lay themselves out.
+    _centreIndicators(vertical) {
+        const {statusArea} = Main.panel;
+        Object.values(statusArea).filter(a => a && a !== statusArea.dateMenu && a !== statusArea.activities)
+            .forEach(a => a.get_first_child() && (a.get_first_child().x_align = vertical ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL));
     }
 
     // Open popup menus of the panel indicators away from the bar.
