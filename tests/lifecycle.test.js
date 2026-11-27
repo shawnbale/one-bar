@@ -8,7 +8,7 @@ import {Dash, DashIcon} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {harness, closeMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
+import {harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources,
     liveHandlers, liveSources, panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets} from './lib.js';
 
@@ -132,6 +132,17 @@ export const run = harness(async () => {
         await disable();
         closeMenu(panel().statusArea.quickSettings.menu);
         await sleep(200);
+        // A menu still open (fading out) when the stock panel is back can be allocated once more with the source extents of its
+        // last open, still at the old edge: the stock BoxPointer then flips its _arrowSide to BOTTOM (Debian 51.0, Arch 51.1: it
+        // takes a frame between disable()'s updateArrowSide(TOP) and the menu closing; on the others the menu is gone first). That
+        // leftover of a closed menu is stock behaviour and recomputed at the next open, so the snapshot is compared after one
+        // more open and close. A disable() that left the user's side (_userArrowSide) at BOTTOM would still show: the reopened menu
+        // would open with its arrow at the bottom.
+        showMenu(panel().statusArea.quickSettings.menu);
+        await sleep(300);
+        eq(panel().statusArea.quickSettings.menu._boxPointer._userArrowSide, 0, 'the stock side (TOP) is the menu\'s own');
+        closeMenu(panel().statusArea.quickSettings.menu);
+        await sleep(300);
         same(warm, 'quick settings');
         eq(Main.modalCount, 0, 'no modal grab left behind');
         await parkPointer();

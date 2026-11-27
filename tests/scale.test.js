@@ -6,9 +6,10 @@ import St from 'gi://St';
 import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 import {harness, closeMenu, showMenu, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS, uiScale,
-    settings, inst, rclick, barBackground, centre, disable, enable, pickAt, W, H, skip, hasIconTheme} from './lib.js';
+    settings, inst, rclick, snapshot, same, setPrefs, ext, barBackground, centre, disable, enable, pickAt, W, H, skip, hasIconTheme} from './lib.js';
 
 const qs = () => Main.panel.statusArea.quickSettings;
 // The theme's look of the bar or the stock panel `a`: colours and font (not its size: the bar sets that from its thickness),
@@ -50,6 +51,131 @@ export const run = harness(async () => {
             await disable();
             eq(label.text, dm._clock.clock, `${pos}: disable restores the stock text`);
         }
+    });
+    await test('scale: the real WallClock in 12-hour format: a vertical bar never shows the figure-space pad, also after a stock tick, and the stock text comes back', async () => {
+        // (GNOME pads a one-digit hour with U+2007 only while the hour has one digit: from 1 to 9 o'clock. Outside those hours
+        // the stock text has no pad and the pad checks below hold trivially; the fake-clock test above covers every hour.)
+        const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), keys = ['clock-format', 'clock-show-seconds', 'clock-show-date'];
+        const saved = keys.map(k => iface.get_value(k));
+        defer(() => keys.forEach((k, i) => iface.set_value(k, saved[i])));
+        iface.set_string('clock-format', '12h');
+        iface.set_boolean('clock-show-seconds', false);
+        const dm = Main.panel.statusArea.dateMenu, label = dm._clockDisplay;
+        await sleep(500);
+        const stock = dm._clock.clock;
+        ok(/[AP]M|am|pm| /i.test(stock) || stock.includes(':'), `a time is shown (${JSON.stringify(stock)})`);
+        for (const pos of ['left', 'right']) {
+            await fresh({position: pos});
+            await sleep(300);
+            ok(!label.text.includes(' '), `${pos}: no pad in the label (${JSON.stringify(label.text)})`);
+            eq(label.text, dm._clock.clock.replaceAll(' ', ''), `${pos}: the clock's text, without the pad`);
+            // The stock binding writes the WallClock's text again on every tick and on a format change.
+            label.text = dm._clock.clock;
+            iface.set_boolean('clock-show-date', !iface.get_boolean('clock-show-date'));
+            await sleep(500);
+            ok(!label.text.includes(' '), `${pos}: no pad after the stock tick and a format change (${JSON.stringify(label.text)})`);
+            iface.set_boolean('clock-show-date', !iface.get_boolean('clock-show-date'));
+            await sleep(300);
+            settings().set_string('position', 'bottom');
+            await sleep(300);
+            eq(label.text, dm._clock.clock, `${pos}: a horizontal bar shows the stock text, pad included`);
+            await disable();
+            eq(label.text, dm._clock.clock, `${pos}: disable leaves the stock text`);
+        }
+    });
+    await test('scale: indicators swept into the overflow tray and back stay centred in a vertical bar and stock (FILL) in a horizontal one', async () => {
+        const fake = addFake(), {CENTER, FILL} = Clutter.ActorAlign;
+        for (const [pos, want] of [['left', CENTER], ['right', CENTER], ['bottom', FILL], ['left', CENTER]]) {
+            const E = await fresh({position: pos, 'overflow-tray': true});
+            await sleep(500);
+            ok(E._tray._content.contains(fake.container), `${pos}: the indicator is in the tray`);
+            eq(fake.get_first_child().x_align, want, `${pos}: its first child's x_align in the tray`);
+            // Back in the bar (the tray off) and into the tray again (on) while the bar stays vertical.
+            settings().set_boolean('overflow-tray', false);
+            await sleep(400);
+            ok(!E._tray && fake.container.get_parent() === Main.panel._rightBox, `${pos}: back in the bar without the tray`);
+            eq(fake.get_first_child().x_align, want, `${pos}: still ${want} in the bar`);
+            settings().set_boolean('overflow-tray', true);
+            await sleep(500);
+            eq(fake.get_first_child().x_align, want, `${pos}: and again in the tray`);
+        }
+        await disable();
+        eq(fake.get_first_child().x_align, FILL, 'disable: stock x_align');
+    });
+    await test('scale: the overview look follows the overview with auto-hide on, when enabled or disabled during it, and across a position or thickness change in it', async () => {
+        const has = E => E._bar.has_style_pseudo_class('overview');
+        let E = await fresh({position: 'left', 'auto-hide': true});
+        ok(!has(E), 'not in the overview');
+        Main.overview.show();
+        await sleep(1000);
+        ok(has(E), 'in the overview');
+        for (const [key, v] of [['position', 'right'], ['thickness', 64], ['position', 'bottom'], ['auto-hide', false]]) {
+            typeof v === 'number' ? settings().set_int(key, v) : typeof v === 'boolean' ? settings().set_boolean(key, v) : settings().set_string(key, v);
+            await sleep(500);
+            ok(has(E), `still in the overview look after ${key} = ${v}`);
+        }
+        await disable();   // while the overview is up
+        ok(!Main.panel.get_parent() || Main.panel.get_parent() === Main.layoutManager.panelBox, 'the stock panel is back');
+        Main.overview.hide();
+        await sleep(1000);
+        E = await fresh({position: 'left'});   // the overview is down: no look
+        ok(!has(E), 'enabled outside the overview: stock look');
+        await disable();
+        Main.overview.show();
+        await sleep(1000);
+        await enable();   // enabled while the overview is up
+        await sleep(300);
+        E = inst();
+        ok(has(E), 'enabled during the overview: the overview look at once');
+        Main.overview.hide();
+        await sleep(1000);
+        ok(!has(E), 'and gone when it hides');
+        Main.overview.show();
+        await sleep(1000);
+        Main.overview.hide();
+        await sleep(1000);
+        ok(!has(E), 'a second round trip too');
+    });
+    await test('scale: a Settings change made while the overview is up reaches the bar as it reaches the stock panel', async () => {
+        const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), keys = ['color-scheme', 'accent-color'];
+        const saved = keys.map(k => iface.get_value(k));
+        defer(() => keys.forEach((k, i) => iface.set_value(k, saved[i])));
+        for (const [key, value] of [['color-scheme', 'prefer-light'], ['accent-color', 'orange'], ['color-scheme', 'prefer-dark']]) {
+            const E = await fresh({position: 'right'});
+            Main.overview.show();
+            await sleep(1000);
+            iface.set_string(key, value);
+            await sleep(1800);
+            const bar = look(E._bar), overlay = E._bar.has_style_pseudo_class('overview');
+            await disable();
+            await sleep(500);
+            eq(bar, look(Main.panel), `after ${key} = ${value} in the overview, the bar looks like the stock panel in it`);
+            ok(overlay, 'with the overview look');
+            Main.overview.hide();
+            await sleep(1000);
+        }
+    });
+    await test('scale: a rollback of a failed enable() in a vertical bar leaves every indicator\'s x_align and the clock text stock', async () => {
+        await fresh({position: 'left'});
+        await disable();
+        await sleep(500);   // the stock panel reallocates, what the last bar had in uiGroup is gone
+        const base = snapshot();
+        setPrefs({position: 'left'});
+        const proto = Object.getPrototypeOf(ext().stateObj), real = proto._scheduleAutoHide;
+        proto._scheduleAutoHide = () => {
+            throw new Error('injected late');
+        };
+        defer(() => (proto._scheduleAutoHide = real));
+        let thrown = false;
+        try {
+            ext().stateObj.enable();
+        } catch (e) {
+            thrown = e.message === 'injected late';
+        }
+        ok(thrown, 'enable() rethrows');
+        proto._scheduleAutoHide = real;
+        await sleep(300);
+        same(base, 'after the late failure');
     });
     await test('scale: third-party indicators (AppIndicator-like: a content box with an em-sized, a fixed 16 px or a compact icon) are centred across a vertical bar at 32, 48 and 64, also when they arrive late', async () => {
         // An AppIndicator (ubuntu-appindicators, appindicatorsupport) is a PanelMenu.Button holding a 'panel-status-indicators-box'
@@ -119,6 +245,16 @@ export const run = harness(async () => {
     });
     await test('scale: system icons grow with the thickness', async () => {
         let last = 0;
+        // A VM without NetworkManager or a sound server (Debian, Arch) has no network or volume icon: only the power glyph is
+        // left. Where fewer than two quick-settings icons exist, an external indicator like another extension's adds one
+        // (the same stock class, so its icon is sized by the same theme rule as the real ones).
+        await fresh({position: 'left'});
+        if (icons().length < 2) {
+            const ind = new QuickSettings.SystemIndicator();
+            ind._addIndicator().icon_name = 'dialog-information-symbolic';
+            qs().addExternalIndicator(ind);
+            defer(() => ind.destroy());
+        }
         for (const t of [32, 48, 64, 96]) {
             await fresh({position: 'left', thickness: t});
             const sizes = icons().map(iconSize), dot = Main.panel.statusArea.activities.get_first_child().get_first_child().get_first_child();
@@ -390,11 +526,24 @@ export const run = harness(async () => {
                     bad.push(`${tag}: ${n} not reachable`);
             }
         };
+        // With seconds shown, the stock clock writes a new text every second; the frame after it (not before) allocates and wraps it, so
+        // a check landing in between sees the old allocation or an unwrapped layout (seen on Debian 51.0 in a loaded VM). A finding is
+        // therefore taken again 150 ms later and counts only if it persists.
+        const settled = async fn => {
+            const n = bad.length;
+            fn();
+            if (bad.length > n) {
+                bad.length = n;
+                await sleep(150);
+                fn();
+            }
+        };
         // Realistic clocks (weekday, date and seconds) fit whole: never ellipsized, a wrapped one never clipped.
         for (const pos of POSITIONS) {
             for (const t of [32, 48]) {
                 await fresh({position: pos, thickness: t});
                 await sleep(400);
+                await settled(() => {
                 check(`${pos}/${t}`);
                 if (ct.get_layout().is_ellipsized())
                     bad.push(`${pos}/${t}: '${disp.text}' is ellipsized`);
@@ -405,6 +554,7 @@ export const run = harness(async () => {
                 const textW = ct.get_layout().get_pixel_extents()[1].width;
                 if ((pos === 'left' || pos === 'right') && textW > rect(inst()._bar)[2] + 0.5)
                     bad.push(`${pos}/${t}: '${disp.text}' is ${textW} px wide in the bar`);
+                });
             }
         }
         // Forced long texts (as a clock-changing extension may set): words that wrap past the bar's length, and one long word.

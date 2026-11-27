@@ -31,8 +31,9 @@ run_one() {   # run_one file
   local MON='--virtual-monitor 1920x1080'; [ "$n" = multimon ] && MON+=' --virtual-monitor 1280x720'
   mkdir -p "$T/data/gnome-shell/extensions" "$T/data/applications" "$T/shots"
   ln -s "$ROOT" "$T/data/gnome-shell/extensions/one-bar@user.local"
-  # 30 dummy apps, sorted after the real ones: the 30-favourites tests need 30 apps (Fedora's GNOME has fewer).
-  for i in $(seq -w 30); do printf '[Desktop Entry]\nType=Application\nName=Test %s\nExec=true\nIcon=application-x-executable\n' "$i" \
+  # 70 dummy apps, sorted after the real ones: the 30- and 60-favourites tests need that many apps (Fedora's GNOME has fewer than
+  # 30, openSUSE Tumbleweed's minimal GNOME 34 in all, too few for the 60-favourites overflow test).
+  for i in $(seq -w 70); do printf '[Desktop Entry]\nType=Application\nName=Test %s\nExec=true\nIcon=application-x-executable\n' "$i" \
     >"$T/data/applications/zz-onebar-test-$i.desktop"; done
   # login.test.js starts like a real Ubuntu login: --mode=ubuntu (Yaru, Ubuntu Dock enabled by the mode) with One Bar
   # already in org.gnome.shell enabled-extensions and auto-hide on, position right, thickness 32 (a keyfile backend preset before the shell
@@ -67,7 +68,12 @@ run_one() {   # run_one file
 #   dash's _adjustIconSize while it is unmapped; Source ID: main.js's deferred-work timeout removed after it ran.
 #   AT-SPI / MalcontentTimer1: Fedora's session services (no a11y bus in the private D-Bus session; one usage
 #   database per user, opened by every parallel shell).
-NOISE='AT-SPI: Error retrieving accessibility bus address|MalcontentTimer1[.]Child[.]Error[.]Busy|ubuntu-dock|dashtodock|DockDash|Gjs_ui_appDisplay_FolderIcon|is not part of the IconGrid|property "children", (this[.]_pages[[]pageIndex[]]|page) is undefined|firstIcon[.]icon|NM[.]Object::client|transient scope|PipeWire|libmutter|Source ID [0-9]+ was not found|Could not load a pixbuf from icon theme'
+#   Gvc-WARNING "Failed to connect context": the stock volume control (Gvc) finds no sound server (VMs without PipeWire/PulseAudio
+#   running for the private test session, e.g. openSUSE Tumbleweed); CalendarServer "was not provided by any .service files":
+#   openSUSE Tumbleweed does not install the Shell's calendar server (evolution-data-server integration), the stock clock asks for it.
+#   Both are raised by stock code (resource:///org/gnome/shell/ui, Gvc), never from our files (the filter still reports a record
+#   whose innermost frame is in extension.js or widgets.js).
+NOISE='AT-SPI: Error retrieving accessibility bus address|MalcontentTimer1[.]Child[.]Error[.]Busy|ubuntu-dock|dashtodock|DockDash|Gjs_ui_appDisplay_FolderIcon|is not part of the IconGrid|property "children", (this[.]_pages[[]pageIndex[]]|page) is undefined|firstIcon[.]icon|NM[.]Object::client|transient scope|PipeWire|libmutter|Source ID [0-9]+ was not found|Could not load a pixbuf from icon theme|Gvc-WARNING [*][*]: [0-9:.]+: Failed to connect context: Connection refused|The name org[.]gnome[.]Shell[.]CalendarServer was not provided by any [.]service files'
 # Ubuntu Dock prints these for its own widgets at an ubuntu-mode startup, with or without One Bar (login.test.js only).
 NOISE_LOGIN='st_widget_get_theme_node called on the widget'
 
@@ -103,7 +109,13 @@ self_test() {
   printf '%s\n' "$C" '' >"$d/notlogin"
   printf '%s\n' "GNOME Shell-Message: BAD-REMOVE 5 _cancelTimer@$W:146:29 <- x" >"$d/remove"
   printf '%s\n' "(gnome-shell:1): GLib-GObject-CRITICAL **: 12:00:00.000: g_object_unref: assertion 'G_IS_OBJECT (object)' failed" '' >"$d/hyphen"
+  local G='(gnome-shell:1): Gvc-WARNING **: 12:00:00.000: Failed to connect context: Connection refused'
+  local K='(gnome-shell:1): GNOME Shell-CRITICAL **: 12:00:00.000: Gio.DBusError: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.gnome.Shell.CalendarServer was not provided by any .service files'
+  printf '%s\n' "$G" "$K" '' >"$d/vmnoise"
+  printf '%s\n' "$K" "f@$E:10:3" '' >"$d/ourscal"
   local ok=1
+  [ -z "$(problems "$d/vmnoise" "$NOISE" 1)" ] || { echo "self-test: the VMs' Gvc/CalendarServer noise was reported"; ok=; }
+  [ -n "$(problems "$d/ourscal" "$NOISE" 1)" ] || { echo "self-test: a CalendarServer error raised in our files was not reported"; ok=; }
   [ -z "$(problems "$d/stock" "$NOISE|$NOISE_LOGIN" 1)" ] || { echo "self-test: stock noise was reported"; ok=; }
   for t in ours1 ours2; do
     [ -n "$(problems "$d/$t" "$NOISE|$NOISE_LOGIN" 1)" ] || { echo "self-test: noise raised in our files ($t) was not reported"; ok=; }
