@@ -1,20 +1,24 @@
 #!/bin/bash
-# The GNOME 51 test VMs (KVM/QEMU): [ONEBAR_VM=fedora|ubuntu] tests/vm.sh create|start|stop|reset|sync|ssh|run|desktop
-#   fedora (default): Fedora 45 (stock GNOME 51, Adwaita); ubuntu: Ubuntu 26.10 (Ubuntu's GNOME 51, Yaru, Ubuntu Dock).
+# The GNOME 51 test VMs (KVM/QEMU): [ONEBAR_VM=<vm>] tests/vm.sh create|start|stop|reset|sync|ssh|run|desktop
+#   fedora (default): Fedora 45 (stock GNOME 51, Adwaita); ubuntu: Ubuntu 26.10 (Ubuntu's GNOME 51, Yaru, Ubuntu Dock);
+#   debian: Debian 14 "forky" (testing); opensuse: openSUSE Tumbleweed; arch: Arch Linux. ONEBAR_VM=all: run or stop each in turn.
 #   create: first-time setup from the verified cloud image in $DIR/dl (see README): overlay disk, SSH key,
 #           cloud-init NoCloud seed (served once on 127.0.0.1), GNOME packages, then the clean snapshot 'ready'.
 #   start / stop: boot headless / shut down cleanly.   reset: (stopped) back to the 'ready' snapshot.
 #   sync: copy the working tree (without .git) into the VM.   ssh [cmd]: a shell or command in the VM.
 #   run [-v] [filter]: back to the clean snapshot, boot, sync, run tests/run.sh in the VM (ONEBAR_JOBS=3), shut down;
-#           logs and screenshots come back to $DIR/results/. One run at a time (a lock in $DIR); stop waits for it too.
+#           logs and screenshots come back to $DIR/results/. One VM at a time on the host (a lock in ~/VMs; 6 GB each).
 #   desktop: back to the clean snapshot, install this tree's One Bar for the 'onebar' user (enabled; Ubuntu Dock off),
 #           GDM logs it in automatically (no password exists; no lock screen), and the VM opens in a QEMU window.
-#           run refuses to reset a VM whose desktop window is open; stop (or closing the window) ends it.
-# Everything lives in $ONEBAR_VM_DIR (~/VMs/one-bar-fedora45, ~/VMs/one-bar-ubuntu2610); SSH is forwarded on
-# 127.0.0.1:$ONEBAR_VM_PORT (2251, 2252) only.
+#           run and desktop refuse to start while any VM's desktop window is open; stop (or closing the window) ends it.
+# Everything lives in $ONEBAR_VM_DIR (~/VMs/one-bar-<name>); SSH is forwarded on 127.0.0.1:$ONEBAR_VM_PORT (2251-2255) only.
 # The guest has no network (QEMU's restrict=on: no Internet, no host loopback services) except during create.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+if [ "${ONEBAR_VM:-}" = all ]; then   # run or stop every VM, one after another
+    case $1 in run|stop) ;; *) echo "ONEBAR_VM=all: run or stop only" >&2; exit 2 ;; esac
+    st=0; for v in fedora ubuntu debian opensuse arch; do echo "== $v"; ONEBAR_VM=$v "$0" "$@" || st=1; done; exit $st
+fi
 case ${ONEBAR_VM:-fedora} in
 fedora) NAME=one-bar-fedora45 P=2251 IMG=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
     INSTALL='sudo dnf -y -q upgrade --refresh && sudo dnf -y -q group install gnome-desktop &&
@@ -22,7 +26,15 @@ fedora) NAME=one-bar-fedora45 P=2251 IMG=Fedora-Cloud-Base-Generic-45-1.4.x86_64
 ubuntu) NAME=one-bar-ubuntu2610 P=2252 IMG=stonking-server-cloudimg-amd64.img   # (firefox- : no Firefox snap download)
     INSTALL='export DEBIAN_FRONTEND=noninteractive; sudo -E apt-get -q update && sudo -E apt-get -y -q full-upgrade &&
         sudo -E apt-get -y -q install ubuntu-desktop-minimal gir1.2-gtk-4.0 libglib2.0-bin dbus-daemon rsync firefox-' ;;
-*) echo "ONEBAR_VM is fedora or ubuntu" >&2; exit 2 ;;
+debian) NAME=one-bar-debian14 P=2253 IMG=debian-14-generic-amd64-daily.qcow2
+    INSTALL='export DEBIAN_FRONTEND=noninteractive; sudo -E apt-get -q update && sudo -E apt-get -y -q full-upgrade &&
+        sudo -E apt-get -y -q install gnome-core gir1.2-gtk-4.0 libglib2.0-bin dbus-daemon rsync gnome-shell-extension-appindicator' ;;
+opensuse) NAME=one-bar-tumbleweed P=2254 IMG=openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2
+    INSTALL='sudo zypper -n -q dup && sudo zypper -n -q install -t pattern gnome_basic &&   # (no AppIndicator extension in Oss)
+        sudo zypper -n -q install gjs typelib-1_0-Gtk-4_0 glib2-tools dbus-1-daemon rsync gnome-text-editor nautilus' ;;
+arch) NAME=one-bar-arch P=2255 IMG=Arch-Linux-x86_64-cloudimg-20261115.625457.qcow2
+    INSTALL='sudo pacman -Syu --noconfirm --needed gnome gjs gtk4 rsync gnome-shell-extension-appindicator' ;;
+*) echo "ONEBAR_VM is fedora, ubuntu, debian, opensuse, arch or all" >&2; exit 2 ;;
 esac
 DIR=${ONEBAR_VM_DIR:-$HOME/VMs/$NAME} PORT=${ONEBAR_VM_PORT:-$P}
 BASE=${ONEBAR_VM_IMAGE:-$DIR/dl/$IMG}
@@ -47,12 +59,14 @@ stop() {
     for _ in $(seq 60); do running || return 0; sleep 1; done
     echo "VM did not shut down" >&2; exit 1
 }
-lock() { exec 9>"$DIR/lock"; flock 9; }
+lock() { exec 9>"$(dirname "$DIR")/.one-bar-vm.lock"; flock 9; }   # host-wide: one VM at a time
+desktop_open() { for d in "$(dirname "$DIR")"/one-bar-*; do [ -e "$d/desktop" ] && kill -0 "$(cat "$d/qemu.pid")" 2>/dev/null && return; done; false; }
 sync_tree() { rsync -a --delete --exclude .git -e "ssh ${SSHOPT[*]}" "$ROOT/" onebar@127.0.0.1:one-bar/; }
 
 case $1 in
 create)
     [ -e "$DIR/disk.qcow2" ] && { echo "$DIR/disk.qcow2 exists" >&2; exit 1; }
+    lock
     qemu-img create -q -f qcow2 -b "$BASE" -F qcow2 "$DIR/disk.qcow2" 20G
     [ -f "$DIR/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C onebar-vm -f "$DIR/id_ed25519"
     mkdir -p "$DIR/seed"; : >"$DIR/seed/vendor-data"
@@ -60,7 +74,7 @@ create)
     printf '#cloud-config\nusers:\n  - name: onebar\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    lock_passwd: true\n    ssh_authorized_keys: [%s]\nssh_pwauth: false\n' \
         "$(cat "$DIR/id_ed25519.pub")" >"$DIR/seed/user-data"
     python3 -I -m http.server 8251 --bind 127.0.0.1 --directory "$DIR/seed" >/dev/null 2>&1 & HTTP=$!
-    trap 'kill $HTTP 2>/dev/null' EXIT   # also when create fails
+    trap 'kill $HTTP 2>/dev/null; stop || true' EXIT   # also when create fails: no seed server, no VM left running
     NET= start -smbios 'type=1,serial=ds=nocloud;s=http://10.0.2.2:8251/'; kill $HTTP
     vm "cloud-init status --wait >/dev/null; $INSTALL && sudo systemctl set-default multi-user.target && gnome-shell --version"
     stop; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
@@ -70,13 +84,14 @@ reset) running && { echo "stop the VM first" >&2; exit 1; }; qemu-img snapshot -
 sync) sync_tree ;;
 ssh) shift; vm "$@" ;;
 run)
-    shift; lock; running && [ -e "$DIR/desktop" ] && { echo "the desktop window is open: stop it first" >&2; exit 1; }
+    shift; lock; desktop_open && { echo "a VM desktop window is open: stop it first" >&2; exit 1; }
     stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; sync_tree
     st=0; vm "rm -rf out; mkdir out; cd one-bar && ONEBAR_TMP=~/out ONEBAR_JOBS=3 bash tests/run.sh $(printf '%q ' "$@")" || st=$?
     mkdir -p "$DIR/results"; rsync -a --safe-links --delete -e "ssh ${SSHOPT[*]}" onebar@127.0.0.1:out/ "$DIR/results/"
     stop; echo "(VM logs and screenshots copied to $DIR/results/; the VM is shut down)"; exit $st ;;
 desktop)
-    lock; stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; sync_tree
+    lock; desktop_open && { echo "a VM desktop window is open: stop it first" >&2; exit 1; }
+    stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; sync_tree
     vm 'bash -s' <<'EOF'
 set -e
 ext=~/.local/share/gnome-shell/extensions/one-bar@user.local
@@ -85,11 +100,12 @@ glib-compile-schemas "$ext/schemas"
 dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"['one-bar@user.local']\" &&
     gsettings set org.gnome.shell disabled-extensions \"['ubuntu-dock@ubuntu.com']\" &&
     gsettings set org.gnome.desktop.screensaver lock-enabled false && gsettings set org.gnome.desktop.session idle-delay 0"
-conf=/etc/gdm3/custom.conf; [ -d /etc/gdm3 ] || conf=/etc/gdm/custom.conf
-printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=onebar\n' | sudo tee "$conf" >/dev/null
+conf=$(ls /etc/gdm3/custom.conf /etc/gdm3/daemon.conf /etc/gdm/custom.conf 2>/dev/null | head -1)   # (Debian: daemon.conf)
+printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=onebar\n' | sudo tee "${conf:-/etc/gdm/custom.conf}" >/dev/null
+sudo systemctl enable gdm 2>/dev/null || true   # (Arch installs it disabled)
 sudo systemctl set-default graphical.target
 EOF
     stop; : >"$DIR/desktop"
     qemu -vga virtio -display gtk,zoom-to-fit=on -daemonize && wait_ssh && echo "GNOME is starting in the QEMU window (logged in as onebar)" ;;
-*) sed -n '2,16p' "$0"; exit 2 ;;
+*) sed -n '2,15p' "$0"; exit 2 ;;
 esac

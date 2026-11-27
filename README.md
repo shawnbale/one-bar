@@ -69,20 +69,25 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   Tests that need something the machine lacks print `SKIP` with the reason: without the Yaru icon theme (Fedora) the Yaru battery-glyph
   test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`. On a host with the ubuntu
   session mode such a skip is a FAIL instead, so a skip there cannot hide a regression.
-- GNOME 51 is tested with the same suite in two headless VMs (KVM/QEMU, no libvirt), driven by `tests/vm.sh`:
-  Fedora 45 (stock GNOME 51, Adwaita; the default, `~/VMs/one-bar-fedora45/`, SSH on 127.0.0.1:2251) and, with
-  `ONEBAR_VM=ubuntu`, Ubuntu 26.10 (Ubuntu's GNOME 51 with Yaru, Ubuntu Dock and the ubuntu session mode;
-  `~/VMs/one-bar-ubuntu2610/`, 127.0.0.1:2252). Put the cloud image in the VM directory's `dl/` and verify it first:
-  Fedora's `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` against the signed `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` and
-  https://fedoraproject.org/fedora.gpg; Ubuntu's `stonking-server-cloudimg-amd64.img` against `SHA256SUMS` / `SHA256SUMS.gpg`
-  from cloud-images.ubuntu.com/stonking/current/ and `/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg`
-  (`gpg --verify`, `sha256sum -c`). Then `tests/vm.sh create` once (overlay disk, SSH key, cloud-init, the GNOME packages,
-  snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to that snapshot, boots it, syncs the tree in and runs
-  `tests/run.sh` there (3 shells at once, one run at a time; logs and screenshots come back to `results/`), then shuts
-  it down; `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync` and `ssh` are there too; `tests/vm.sh` alone prints the usage).
-  The guest has no network besides that SSH port (QEMU's `restrict=on`: no Internet, no host services; only `create` lifts it
-  for the package install). Run one VM at a time on a 16 GB machine (each takes 6 GB).
-- To try One Bar by hand on GNOME 51: `tests/vm.sh desktop` (or `ONEBAR_VM=ubuntu tests/vm.sh desktop`) resets the VM, installs
+- GNOME 51 is tested with the same suite in five headless VMs (KVM/QEMU, no libvirt), driven by `tests/vm.sh` and chosen
+  with `ONEBAR_VM` (each in `~/VMs/one-bar-<name>/`, SSH on 127.0.0.1 only):
+
+  | `ONEBAR_VM` | Distro | GNOME | Port | Image (in the VM directory's `dl/`) and how it was verified |
+  |---|---|---|---|---|
+  | `fedora` (default) | Fedora 45 | 51.1, stock (Adwaita) | 2251 | `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2`: signed CHECKSUM, https://fedoraproject.org/fedora.gpg |
+  | `ubuntu` | Ubuntu 26.10 | 51.0, Ubuntu's (Yaru, Ubuntu Dock, ubuntu session mode) | 2252 | `stonking-server-cloudimg-amd64.img`: signed SHA256SUMS, `/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg` |
+  | `debian` | Debian 14 "forky" (testing) | 51.0 | 2253 | `debian-14-generic-amd64-daily.qcow2`: SHA512SUMS (Debian does not sign its daily cloud images) |
+  | `opensuse` | openSUSE Tumbleweed | 51.1 | 2254 | `openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2`: `.sha256` signed by the openSUSE Project Signing Key |
+  | `arch` | Arch Linux | 51.1 | 2255 | `Arch-Linux-x86_64-cloudimg-<date>.qcow2`: `.SHA256` signed by the arch-boxes key |
+
+  Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which One Bar does not support. `tests/vm.sh create` sets a VM up once
+  (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
+  that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once; logs and screenshots come back to
+  `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run` runs them all in turn. Only one VM runs at a time on the
+  host (a lock in `~/VMs`; each takes 6 GB). `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync`
+  and `ssh` are there too; `tests/vm.sh` alone prints the usage). The guest has no network besides that SSH port (QEMU's
+  `restrict=on`: no Internet, no host services; only `create` lifts it for the package install).
+- To try One Bar by hand on GNOME 51: `ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs
   this tree's One Bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
   `onebar` in automatically (the account has no password; the lock screen is off). `tests/vm.sh stop` (or closing the
   window) ends it; `run` refuses to reset a VM whose desktop is open. SSH in with `tests/vm.sh ssh`.
