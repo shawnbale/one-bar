@@ -17,7 +17,7 @@
 // (the slider's arrow keys and scroll steps write once per step). An edge drag covers the stage below the modal
 // dialogs (a dialog that opens mid-drag stays clickable); the resize cursor is set on the bar, never on the stage.
 //
-// Layout: [Activities][Show Apps][app icons] ... [clock][tray arrow][quick settings, with an added power icon].
+// Layout: [Activities][Show Apps][app icons] ... [clock][tray arrow][quick settings, ending in the power glyph].
 //
 // Private GNOME Shell internals touched (these may break on other Shell versions):
 //   Main.panel._leftBox / _centerBox / _rightBox;
@@ -25,10 +25,12 @@
 //   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, at most a
 //     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
 //   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
-//   statusArea.quickSettings._indicators (orientation, x_align; the power icon is added to it) / ._system._systemItem.powerToggle
-//     and ._system._indicator (translation_x: Yaru's charging battery glyph is drawn off-centre)
-//     (the power icon follows its visibility) / ._camera / ._volumeInput / ._location / ._remoteAccess (privacy
-//     indicators that block auto-hide; only these are watched) / ._brightness (the battery goes before it);
+//   statusArea.quickSettings._indicators (orientation, x_align; our power icon is added to it, and it is reordered so
+//     the power glyph ends the group) / ._system (the stock system indicator: with a battery it goes before ._brightness
+//     and our icon, shown only then, ends the group; without one it shows the power glyph itself and ends the group)
+//     / ._system._systemItem.powerToggle (the battery toggle: our icon follows its visibility) / ._system._indicator
+//     (translation_x: Yaru's charging battery glyph is drawn off-centre) / ._camera / ._volumeInput / ._location /
+//     ._remoteAccess (privacy indicators that block auto-hide; only these are watched);
 //   <indicator>.menu._boxPointer and Main.panel.menuManager.activeMenu (popup arrow side, open menus);
 //   Main.layoutManager.hotCorners (barrier size, which the stock code takes from the emptied panelBox);
 //   Main.overview.dash (we only hide it, again after any extension state change since Ubuntu Dock's disable()
@@ -45,10 +47,10 @@
 //     DashItemContainer.showLabel), all acting on our dash only. DashIcon inherits popupMenu from AppIcon:
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
-//   (Next-port risk: the key-press-event / captured-event connections on the bar and the stage, which 51's Shell no longer
-//     uses itself, are the likeliest GNOME 52 break; they still work on 50 and 51.)
 //   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
 //   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
+// Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
+// longer uses them itself, so they are the likeliest GNOME 52 break; they still work on 50 and 51.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -165,7 +167,9 @@ export default class OneBar extends Extension {
                 : Main.overview.visible ? (Main.overview.dash.showAppsButton.checked = true) : Main.overview.showApps());
             this._on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
             this._on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
-            this._on(Main.layoutManager, 'monitors-changed', () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));   // a drag's cover has the old stage size; an open menu would stay on the old monitor
+            // A drag's cover has the old stage size; an open menu would stay on the old monitor.
+            this._on(Main.layoutManager, 'monitors-changed',
+                () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
             // (_apply() resizes them too.)
             this._on(Main.layoutManager.panelBox, 'notify::allocation', () => this._sizeCorners());

@@ -15,7 +15,7 @@ const shot = async name => ok(Gio.File.new_for_path(await screenshot(name)).quer
 
 
 const THICKNESSES = [32, 48, 128];
-const R = a => (a?.mapped ? rect(a).map(v => Math.round(v * 10) / 10) : null);
+const rounded = a => (a?.mapped ? rect(a).map(v => Math.round(v * 10) / 10) : null);
 // A screenshot plus <name>.json: the rectangles (x, y, w, h in px) of the bar's parts and of the open popups.
 async function shotWithGeometry(name, E, extra = {}) {
     const P = Main.panel.statusArea, icons = dashIcons(), clip = rect(E._dash);
@@ -26,12 +26,12 @@ async function shotWithGeometry(name, E, extra = {}) {
     const text = P.dateMenu._clockDisplay.clutter_text;
     const m = {
         shell: PACKAGE_VERSION, iconTheme: St.Settings.get().gtk_icon_theme, scale: uiScale(), position: E._side, thickness: E._thickness(),
-        bar: R(E._bar), dash: R(E._dash), box: R(E._dash._box), showApps: R(E._dash._showAppsIcon), iconSize: E._dash.iconSize,
-        icons: icons.length, iconsInside: icons.filter(inside).length, firstIcon: R(icons[0]), lastIcon: R(icons.at(-1)),
-        activities: R(P.activities.container), clock: R(P.dateMenu.container), clockText: R(P.dateMenu._clockDisplay),
-        clockLines: text.get_layout().get_line_count(), clockString: text.text, trayArrow: R(E._tray?._button),
-        quickSettings: R(P.quickSettings.container), indicators: R(P.quickSettings._indicators),
-        indicatorIcons: P.quickSettings._indicators.get_children().filter(c => c.visible).map(c => R(c)),
+        bar: rounded(E._bar), dash: rounded(E._dash), box: rounded(E._dash._box), showApps: rounded(E._dash._showAppsIcon), iconSize: E._dash.iconSize,
+        icons: icons.length, iconsInside: icons.filter(inside).length, firstIcon: rounded(icons[0]), lastIcon: rounded(icons.at(-1)),
+        activities: rounded(P.activities.container), clock: rounded(P.dateMenu.container), clockText: rounded(P.dateMenu._clockDisplay),
+        clockLines: text.get_layout().get_line_count(), clockString: text.text, trayArrow: rounded(E._tray?._button),
+        quickSettings: rounded(P.quickSettings.container), indicators: rounded(P.quickSettings._indicators),
+        indicatorIcons: P.quickSettings._indicators.get_children().filter(c => c.visible).map(c => rounded(c)),
         ...extra,
     };
     // The measured numbers are checked too: every part inside the bar, the clock and quick settings apart, popups on screen
@@ -69,20 +69,20 @@ export const run = harness(async () => {
             await rclick(...barBackground());
             positionRow(E).menu.open();
             await sleep(600);
-            await shotWithGeometry(`menu-${pos}`, E, {menu: R(E._menu.actor), menuOpen: E._menu.isOpen, arrowSide: E._menu.actor._arrowSide,
-                menuItems: E._menu._getMenuItems().filter(i => i.mapped).map(i => [i.label?.text ?? null, R(i)])});
+            await shotWithGeometry(`menu-${pos}`, E, {menu: rounded(E._menu.actor), menuOpen: E._menu.isOpen, arrowSide: E._menu.actor._arrowSide,
+                menuItems: E._menu._getMenuItems().filter(i => i.mapped).map(i => [i.label?.text ?? null, rounded(i)])});
             closeMenu(E._menu);
             await parkPointer();
             await click(...centre(E._tray._button));
             await sleep(700);
-            await shotWithGeometry(`tray-${pos}`, E, {tray: R(E._tray._popup), trayOpen: E._tray.isOpen, trayContent: R(E._tray._content),
-                fake: R(f.container)});
+            await shotWithGeometry(`tray-${pos}`, E, {tray: rounded(E._tray._popup), trayOpen: E._tray.isOpen, trayContent: rounded(E._tray._content),
+                fake: rounded(f.container)});
             await click(...centre(E._tray._button));
             await parkPointer();
             await sleep(300);
             await move(...centre(Main.panel.statusArea.dateMenu), 2700);
-            await shotWithGeometry(`bubble-${pos}`, E, {bubble: R(E._bubble._popup), bubbleVisible: E._bubble._popup.visible,
-                bubbleLabel: R(E._bubble._label)});
+            await shotWithGeometry(`bubble-${pos}`, E, {bubble: rounded(E._bubble._popup), bubbleVisible: E._bubble._popup.visible,
+                bubbleLabel: rounded(E._bubble._label)});
             await parkPointer();
             await sleep(300);
             await rclick(...centre(dashIcons()[0]));

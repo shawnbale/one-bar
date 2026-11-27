@@ -43,7 +43,7 @@ run_one() {   # run_one file
   # GNOME 51 with several shells at once sometimes never finishes its startup animation (no startup-complete, so the
   # script never runs): a shell whose script has not started after 90 s is stopped and the file started again, twice at most.
   for try in 1 2 3; do
-    R=$(mktemp -d -p "$RTBASE" obrt.XXXXXX); chmod 700 "$R"; echo "$R" >>"$T/runtime-dir"
+    R=$(mktemp -d -p "$RTBASE" obrt.XXXXXX); chmod 700 "$R"; echo "$R" >>"$T/runtime-dirs"
     [ "$n" = login ] && { rm -rf "$T/cfg"; mkdir -p "$T/cfg/glib-2.0/settings"; cp "$ROOT/tests/login.keyfile" "$T/cfg/glib-2.0/settings/keyfile"; }
     XDG_RUNTIME_DIR=$R XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache \
       GSETTINGS_BACKEND=$BACKEND ONEBAR_SHOTS=$T/shots ONEBAR_ONLY=$ONLY \
@@ -51,12 +51,14 @@ run_one() {   # run_one file
       $MON --automation-script="$f" >"$T/log" 2>&1 &
     pid=$!
     for _ in $(seq 90); do { grep -q 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; } && break; sleep 1; done
+    # (The last try is waited for whatever it does.)
     if [ $try = 3 ] || grep -q 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; then wait $pid; break; fi
     echo "try $try: GNOME Shell's startup stalled (the script did not start in 90 s); restarted" >>"$T/stalls"
-    # (If pgrep finds no gnome-shell, nothing is killed and the wait below lasts until the timeout.)
-    kill $(pgrep -x gnome-shell -P "$(pgrep -P $pid)") 2>/dev/null; wait $pid   # the gnome-shell started just above
+    # $pid is `timeout`, its child dbus-run-session, whose child is the gnome-shell started just above (only our own tree can match).
+    # If pgrep finds no gnome-shell, nothing is killed and the wait below lasts until the timeout.
+    kill $(pgrep -x gnome-shell -P "$(pgrep -P $pid)") 2>/dev/null; wait $pid
   done
-  while read -r R; do rm -rf "$R" 2>/dev/null; done <"$T/runtime-dir"; true   # may fail while the portal fuse mount lingers
+  while read -r R; do rm -rf "$R" 2>/dev/null; done <"$T/runtime-dirs"; true   # may fail while the portal fuse mount lingers
 }
 # Shell-internal noise that is not ours (Shell bugs seen in the logs, each checked to happen without One Bar or
 # only from stock code); anything else gnome-shell prints fails the run:
@@ -116,7 +118,7 @@ for f in "${files[@]}"; do
 done
 wait
 
-sleep 1; for f in "$OUT"/*/runtime-dir; do while read -r R; do rmdir "$R/doc" 2>/dev/null; rm -rf "$R" 2>/dev/null; done <"$f"; done
+sleep 1; for f in "$OUT"/*/runtime-dirs; do while read -r R; do rmdir "$R/doc" 2>/dev/null; rm -rf "$R" 2>/dev/null; done <"$f"; done
 status=0; tp=0; tf=0; ts=0
 for f in "${files[@]}"; do
   n=$(basename "$f" .test.js); log=$OUT/$n/log

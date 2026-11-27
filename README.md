@@ -1,7 +1,7 @@
 # One Bar
 
-A GNOME Shell 50 extension that merges the top panel and the dock into one bar on any screen edge
-(top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings + power icon]`.
+A GNOME Shell 50 and 51 extension that merges the top panel and the dock into one bar on any screen edge
+(top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings, ending in the power glyph]`.
 Optional auto-hide, an overflow tray for third-party indicators, and a clock bubble (hover the clock for 2 s).
 Tab moves focus through the whole bar, the Menu key opens its settings menu, Escape returns focus to the window; the top-left hot corner keeps working.
 - **Resize**: drag the bar's inner edge, or use the "Icon size" slider (the same setting, 32..128 px). Either way the bar
@@ -29,7 +29,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 - The extension itself writes only its own GSettings (`org.gnome.shell.extensions.one-bar`); no network,
   no subprocesses, no files. The reused stock Dash still writes `org.gnome.shell favorite-apps` when you
   pin, unpin or reorder icons, and the stock app grid then rewrites `org.gnome.shell app-picker-layout`.
-- Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50"]`).
+- Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50", "51"]`; one codebase, no version checks: it feature-detects).
 - `InjectionManager` patches of `DashIcon.popupMenu`, `Dash.handleDragOver` (vertical reordering), `Dash._adjustIconSize`
   (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`:
   installed on the shared classes but acting only on our own dash; removed on disable (the stock Dash's two label timers are cancelled
@@ -39,10 +39,11 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   "Top Bar" entry is retargeted to the bar. Both are restored on disable.
 - The bar's font size is set from the thickness (thickness / 2.2 px: the theme's panel is 2.2em tall), so the theme's
   em-sized icons, dots and clock scale with it. AppIndicator icons keep the Ubuntu AppIndicators extension's own icon-size setting.
-- A power icon is added to the quick-settings button; it shows only while the stock battery indicator does
-  (without a battery the stock button already shows this icon). It ends the group and the battery leads it;
-  disable puts the battery back last. In a vertical bar with Yaru, the charging/plugged-in battery glyph is shifted
-  left by 3/16 of its width, so the battery itself (not glyph plus bolt) lines up with the other icons.
+- The power glyph always ends the quick-settings group. With a battery, the stock system indicator leads the group and an
+  added power icon (shown only while the battery toggle is) ends it; without one, the stock system indicator itself shows
+  the power glyph and ends the group, and our icon stays hidden. disable() puts the indicator back last. In a vertical bar
+  with Yaru, the charging/plugged-in battery glyph is shifted left by 3/16 of its width, so the battery itself (not glyph
+  plus bolt) lines up with the other icons.
 - The bar lives on the monitor chosen in "Show on" (the primary by default, and when the chosen one is unplugged);
   a hidden (auto-hide) bar is clipped to a 1 px sliver so it never paints over a neighbouring monitor.
 - The overview's own dash is hidden while the extension runs, and again if another extension shows it (Ubuntu Dock's own dash is left alone).
@@ -56,7 +57,8 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 
 ## Files and tests
 - `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `schemas/`: the six settings. `SPEC.md`: the original design (partly historical).
-- `bash tests/run.sh [-v] [filter]` runs each `tests/*.test.js` in its own isolated headless gnome-shell (private
+- `bash tests/run.sh [-v] [filter]` runs against the GNOME Shell installed on the host (50 on the development machine; the
+  total line prints its version). It runs each `tests/*.test.js` in its own isolated headless gnome-shell (private
   runtime dir and D-Bus session, in-memory GSettings; the live session is never touched). `filter` is a file-name
   part or a test-name part (`a|b` = either). `ONEBAR_JOBS=n` caps the shells run at once (default 8; use 2-4 on a
   small machine); `ONEBAR_TIMEOUT` is the per-file limit in seconds (420). A run fails on any FAIL, crash or timeout,
@@ -64,14 +66,15 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   frame is in `extension.js` or `widgets.js` always fails it. `tests/run.sh --self-test` checks that log filter alone.
 - `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with One Bar already enabled (`login.keyfile`), like a real login;
   `multimon.test.js` adds a second monitor; `tests/run.sh screenshots` also writes screenshots of every layout.
-  Tests that need something the machine lacks (Yaru, Ubuntu Dock) print `SKIP` with the reason.
-- GNOME 51 runs in a headless Fedora 45 VM (KVM/QEMU, no libvirt), all in `~/VMs/one-bar-fedora45/` (`ONEBAR_VM_DIR`):
+  Tests that need something the machine lacks print `SKIP` with the reason: without the Yaru icon theme (Fedora) the Yaru battery-glyph
+  test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`.
+- GNOME 51 is tested with the same suite in a headless Fedora 45 VM (KVM/QEMU, no libvirt), all in `~/VMs/one-bar-fedora45/` (`ONEBAR_VM_DIR`):
   put `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` in its `dl/` (verify it with `gpg --verify` and `sha256sum -c` against
   the signed `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` and https://fedoraproject.org/fedora.gpg), then `tests/vm.sh create` once
   (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
-  that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (one run at a time; logs and screenshots come back to
-  `results/`); `tests/vm.sh stop` shuts it down. SSH listens on 127.0.0.1:2251 only (`ONEBAR_VM_PORT`). GNOME 51's headless
-  startup sometimes stalls with several shells at once: run.sh then restarts that file (at most twice) and says so.
+  that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once, one run at a time; logs and screenshots come back to
+  `results/`); `tests/vm.sh stop` shuts it down (`start`, `reset`, `sync` and `ssh` are there too; `tests/vm.sh` alone prints the usage). SSH listens on 127.0.0.1:2251 only (`ONEBAR_VM_PORT`). GNOME 51's headless
+  startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell after 90 s without a started script and restarts the file (at most twice), and says so.
 
 ## License
 GNU General Public License v3.0; see `LICENSE`.
