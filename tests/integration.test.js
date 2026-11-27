@@ -107,6 +107,10 @@ export const run = harness(async () => {
             .filter(c => c.icon_name === 'system-shutdown-symbolic').length;
         await disable();
         const before = count();
+        // The power icon shows only while the battery toggle does: fake a battery where there is none (a VM).
+        const toggle = qs._system._systemItem.powerToggle, was = toggle.visible;
+        toggle.show();
+        defer(() => (toggle.visible = was));
         await fresh();
         const power = qs._indicators.get_children().find(c => c.icon_name === 'system-shutdown-symbolic' && c.style_class === 'system-status-icon');
         ok(power?.visible && power.mapped && qs.contains(power), 'power icon shown inside the quick-settings button');

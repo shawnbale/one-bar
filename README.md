@@ -62,8 +62,16 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   small machine); `ONEBAR_TIMEOUT` is the per-file limit in seconds (420). A run fails on any FAIL, crash or timeout,
   and on any gnome-shell error not on the short list of known Shell noise in `run.sh`; an error whose innermost stack
   frame is in `extension.js` or `widgets.js` always fails it. `tests/run.sh --self-test` checks that log filter alone.
-- `login.test.js` starts the shell in ubuntu mode with One Bar already enabled (`login.keyfile`), like a real login;
+- `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with One Bar already enabled (`login.keyfile`), like a real login;
   `multimon.test.js` adds a second monitor; `tests/run.sh screenshots` also writes screenshots of every layout.
+  Tests that need something the machine lacks (Yaru, Ubuntu Dock) print `SKIP` with the reason.
+- GNOME 51 runs in a headless Fedora 45 VM (KVM/QEMU, no libvirt), all in `~/VMs/one-bar-fedora45/` (`ONEBAR_VM_DIR`):
+  put `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` in its `dl/` (verify it with `gpg --verify` and `sha256sum -c` against
+  the signed `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` and https://fedoraproject.org/fedora.gpg), then `tests/vm.sh create` once
+  (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
+  that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (one run at a time; logs and screenshots come back to
+  `results/`); `tests/vm.sh stop` shuts it down. SSH listens on 127.0.0.1:2251 only (`ONEBAR_VM_PORT`). GNOME 51's headless
+  startup sometimes stalls with several shells at once: run.sh then restarts that file (at most twice) and says so.
 
 ## License
 GNU General Public License v3.0; see `LICENSE`.

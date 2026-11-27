@@ -7,7 +7,7 @@ import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {harness, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS, uiScale,
-    settings, inst, rclick, barBackground, centre, disable, enable, pickAt, W, H} from './lib.js';
+    settings, inst, rclick, barBackground, centre, disable, enable, pickAt, W, H, skip, hasIconTheme} from './lib.js';
 
 const qs = () => Main.panel.statusArea.quickSettings;
 const icons = () => qs()._indicators.get_children().flatMap(c => c.visible ? [c, ...c.get_children()] : [])
@@ -200,6 +200,8 @@ export const run = harness(async () => {
         }
     });
     await test('scale: in a vertical bar with Yaru, a charging battery glyph is shifted so the battery lines up', async () => {
+        if (!hasIconTheme('Yaru'))
+            skip('the Yaru icon theme is not installed (its battery glyphs are the only ones drawn off-centre)');
         const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), old = iface.get_string('icon-theme');
         const icon = qs()._system._indicator, oldIcon = icon.gicon;
         defer(() => (iface.set_string('icon-theme', old), icon.gicon = oldIcon));

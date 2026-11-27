@@ -32,7 +32,15 @@ export function near(a, b, tol = 1.5, msg = '') {
         throw new Error(`${msg} expected ~${b}, got ${a}`);
 }
 
-let passed = 0, failed = 0;
+let passed = 0, failed = 0, skipped = 0;
+// A test that cannot run in this environment (no Yaru, no Ubuntu Dock, ...) calls skip(reason): run.sh prints it as SKIP.
+class Skip extends Error {}
+export function skip(reason) {
+    throw new Skip(reason);
+}
+// Installed icon theme (e.g. 'Yaru': Ubuntu's, absent on Fedora) and extension (e.g. Ubuntu Dock).
+export const hasIconTheme = name => GLib.get_system_data_dirs().some(d => GLib.file_test(`${d}/icons/${name}`, GLib.FileTest.IS_DIR));
+export const hasExtension = uuid => !!Main.extensionManager.lookup(uuid);
 const only = (GLib.getenv('ONEBAR_ONLY') ?? '').toLowerCase().split('|').filter(Boolean);
 const cleanups = [];
 // Register something to undo when the current test ends (pass or fail), newest first.
@@ -46,8 +54,13 @@ export async function test(name, fn) {
         passed++;
         log(`PASS ${name}`);
     } catch (e) {
-        failed++;
-        log(`FAIL ${name}: ${e.message}\n   at ${(e.stack ?? '').split('\n').slice(0, 3).join(' <- ')}`);
+        if (e instanceof Skip) {
+            skipped++;
+            log(`SKIP ${name}: ${e.message}`);
+        } else {
+            failed++;
+            log(`FAIL ${name}: ${e.message}\n   at ${(e.stack ?? '').split('\n').slice(0, 3).join(' <- ')}`);
+        }
     }
     for (const fn of cleanups.splice(0).reverse()) {
         try {
@@ -76,8 +89,12 @@ for (const [obj, fn] of [[GLib, 'source_remove'], [GLib.Source, 'remove']]) {
 // `login`: the shell has already enabled One Bar at startup (see run.sh), so skip the setup that a test
 // runs on a shell without it.
 export const harness = (body, login = false) => async () => {
+    log('HARNESS started');   // run.sh: a log without it is a shell that never ran its script
     try {
         await sleep(1500);
+        // Park the pointer mid-screen first: it can start at (0, 0) (Fedora, GNOME 51), and the first move away from
+        // there would push through the hot-corner barrier and open the overview.
+        await parkPointer(300);
         if (!login) {
             // Two stock favourites, and a first overview round trip so the overview's own dash is built.
             setFavorites();
@@ -91,7 +108,7 @@ export const harness = (body, login = false) => async () => {
         failed++;
         log(`FAIL harness: ${e}\n   at ${e.stack}`);
     }
-    log(`SUMMARY ${passed} passed, ${failed} failed`);
+    log(`SUMMARY ${passed} passed, ${failed} failed${skipped ? `, ${skipped} skipped` : ''}`);
     Meta.exit(failed ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
 };
 

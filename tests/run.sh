@@ -6,8 +6,9 @@
 #   --self-test: only check the log filter below on built-in sample logs (no shell; every run does this first).
 # Each tests/*.test.js runs in its own isolated headless gnome-shell (private XDG_RUNTIME_DIR, private
 # D-Bus session, memory GSettings, temp XDG dirs), up to ONEBAR_JOBS (default 8) at a time, each limited to ONEBAR_TIMEOUT seconds (420); the live session is never touched.
-# login.test.js starts in ubuntu mode with One Bar enabled by the shell during startup, as at a real login (see run_one).
+# login.test.js starts in ubuntu mode (where it exists) with One Bar enabled by the shell during startup, as at a real login (see run_one).
 # multimon.test.js runs with a second 1280x720 monitor to the right of the primary; the others have one.
+# A shell whose script never starts (GNOME 51's startup can stall) is restarted, at most twice, and says so.
 # Exit status 1 on: a FAIL line, a missing SUMMARY (crash/timeout), a GLib source removed twice from our files
 # (lib.js logs BAD-REMOVE), or any gnome-shell JS ERROR/WARNING/CRITICAL record that is not known Shell noise (NOISE).
 # A record is its first line plus its stack ('#N' lines, or a JS ERROR's 'fn@file:line' lines); it is never noise when
@@ -26,27 +27,44 @@ if [ ${#files[@]} -gt 0 ]; then ONLY=; else files=("$ROOT"/tests/*.test.js); ONL
 
 run_one() {   # run_one file
   local f=$1 n; n=$(basename "$f" .test.js)
-  local T=$OUT/$n R; R=$(mktemp -d -p "$RTBASE" obrt.XXXXXX); chmod 700 "$R"
+  local T=$OUT/$n R try pid
   local MON='--virtual-monitor 1920x1080'; [ "$n" = multimon ] && MON+=' --virtual-monitor 1280x720'
   mkdir -p "$T/data/gnome-shell/extensions" "$T/shots"
   ln -s "$ROOT" "$T/data/gnome-shell/extensions/one-bar@user.local"
+  # 30 dummy apps, sorted after the real ones: the 30-favourites tests need 30 apps (Fedora's GNOME has fewer).
+  mkdir -p "$T/data/applications"
+  for i in $(seq -w 30); do printf '[Desktop Entry]\nType=Application\nName=Test %s\nExec=true\nIcon=application-x-executable\n' "$i" \
+    >"$T/data/applications/zz-onebar-test-$i.desktop"; done
   # login.test.js starts like a real Ubuntu login: --mode=ubuntu (Yaru, Ubuntu Dock enabled by the mode) with One Bar
   # already in org.gnome.shell enabled-extensions and auto-hide on, position right, thickness 32 (a keyfile backend preset before the shell
   # starts), so the shell enables it during startup. The other tests enable it later, in the plain user mode.
   local BACKEND=memory MODE=
-  [ "$n" = login ] && { BACKEND=keyfile MODE=--mode=ubuntu; mkdir -p "$T/cfg/glib-2.0/settings"
-    cp "$ROOT/tests/login.keyfile" "$T/cfg/glib-2.0/settings/keyfile"; }
-  XDG_RUNTIME_DIR=$R XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache \
-    GSETTINGS_BACKEND=$BACKEND ONEBAR_SHOTS=$T/shots ONEBAR_ONLY=$ONLY \
-    timeout "${ONEBAR_TIMEOUT:-420}" dbus-run-session -- gnome-shell --headless --wayland --no-x11 $MODE \
-    $MON --automation-script="$f" >"$T/log" 2>&1
-  echo "$R" >"$T/runtime-dir"; rm -rf "$R" 2>/dev/null || true   # may fail while the portal fuse mount lingers
+  # Without Ubuntu's session mode (Fedora), the login test uses the plain user mode (and skips its Ubuntu Dock tests).
+  [ "$n" = login ] && { BACKEND=keyfile; [ -e /usr/share/gnome-shell/modes/ubuntu.json ] && MODE=--mode=ubuntu; }
+  # GNOME 51 with several shells at once sometimes never finishes its startup animation (no startup-complete, so the
+  # script never runs): a shell whose script has not started after 90 s is stopped and the file started again, twice at most.
+  for try in 1 2 3; do
+    R=$(mktemp -d -p "$RTBASE" obrt.XXXXXX); chmod 700 "$R"; echo "$R" >>"$T/runtime-dir"
+    [ "$n" = login ] && { rm -rf "$T/cfg"; mkdir -p "$T/cfg/glib-2.0/settings"; cp "$ROOT/tests/login.keyfile" "$T/cfg/glib-2.0/settings/keyfile"; }
+    XDG_RUNTIME_DIR=$R XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache \
+      GSETTINGS_BACKEND=$BACKEND ONEBAR_SHOTS=$T/shots ONEBAR_ONLY=$ONLY \
+      timeout "${ONEBAR_TIMEOUT:-420}" dbus-run-session -- gnome-shell --headless --wayland --no-x11 $MODE \
+      $MON --automation-script="$f" >"$T/log" 2>&1 &
+    pid=$!
+    for _ in $(seq 90); do { grep -q 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; } && break; sleep 1; done
+    if [ $try = 3 ] || grep -q 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; then wait $pid; break; fi
+    echo "try $try: GNOME Shell's startup stalled (the script did not start in 90 s); restarted" >>"$T/stalls"
+    kill $(pgrep -x gnome-shell -P "$(pgrep -P $pid)") 2>/dev/null; wait $pid   # the gnome-shell started just above
+  done
+  while read -r R; do rm -rf "$R" 2>/dev/null; done <"$T/runtime-dir"; true   # may fail while the portal fuse mount lingers
 }
 # Shell-internal noise that is not ours (Shell bugs seen in the logs, each checked to happen without One Bar or
 # only from stock code); anything else gnome-shell prints fails the run:
-#   FolderIcon / IconGrid: the stock app grid when the tests change the favourites; firstIcon.icon: the stock overview
+#   FolderIcon / IconGrid / "children" of an undefined page: the stock app grid when the tests change the favourites; firstIcon.icon: the stock overview
 #   dash's _adjustIconSize while it is unmapped; Source ID: main.js's deferred-work timeout removed after it ran.
-NOISE='ubuntu-dock|dashtodock|DockDash|Gjs_ui_appDisplay_FolderIcon|is not part of the IconGrid|firstIcon[.]icon|NM[.]Object::client|transient scope|PipeWire|libmutter|Source ID [0-9]+ was not found|Could not load a pixbuf from icon theme'
+#   AT-SPI / MalcontentTimer1: Fedora's session services (no a11y bus in the private D-Bus session; one usage
+#   database per user, opened by every parallel shell).
+NOISE='AT-SPI: Error retrieving accessibility bus address|MalcontentTimer1[.]Child[.]Error[.]Busy|ubuntu-dock|dashtodock|DockDash|Gjs_ui_appDisplay_FolderIcon|is not part of the IconGrid|property "children", (this[.]_pages[[]pageIndex[]]|page) is undefined|firstIcon[.]icon|NM[.]Object::client|transient scope|PipeWire|libmutter|Source ID [0-9]+ was not found|Could not load a pixbuf from icon theme'
 # Ubuntu Dock prints these for its own widgets at an ubuntu-mode startup, with or without One Bar (login.test.js only).
 NOISE_LOGIN='st_widget_get_theme_node called on the widget'
 
@@ -98,15 +116,16 @@ for f in "${files[@]}"; do
 done
 wait
 
-sleep 1; for f in "$OUT"/*/runtime-dir; do R=$(cat "$f"); rmdir "$R/doc" 2>/dev/null; rm -rf "$R" 2>/dev/null || true; done
-status=0; tp=0; tf=0
+sleep 1; for f in "$OUT"/*/runtime-dir; do while read -r R; do rmdir "$R/doc" 2>/dev/null; rm -rf "$R" 2>/dev/null; done <"$f"; done
+status=0; tp=0; tf=0; ts=0
 for f in "${files[@]}"; do
   n=$(basename "$f" .test.js); log=$OUT/$n/log
-  p=$(grep -c 'PASS ' "$log"); fl=$(grep -c 'FAIL ' "$log"); tp=$((tp + p)); tf=$((tf + fl))
+  p=$(grep -c 'PASS ' "$log"); fl=$(grep -c 'FAIL ' "$log"); tp=$((tp + p)); tf=$((tf + fl)); ts=$((ts + $(grep -c 'SKIP ' "$log")))
   sum=$(grep -oE 'SUMMARY .*' "$log" | tail -1)
   printf '%-12s %s\n' "$n" "${sum:-NO SUMMARY (crash/timeout)}"
+  [ -f "$OUT/$n/stalls" ] && sed 's/^/    (/; s/$/)/' "$OUT/$n/stalls"
   [ -n "$VERBOSE" ] && grep -oE 'PASS .*' "$log" | sed 's/^/    /'
-  grep -E 'FAIL ' "$log" | sed -E 's/^.*(FAIL )/    \1/' | cut -c1-300
+  grep -E '(FAIL|SKIP) ' "$log" | sed -E 's/^.*((FAIL|SKIP) )/    \1/' | cut -c1-300
   # Distinct problems: every gnome-shell CRITICAL/WARNING/JS ERROR record (with its stack) that is not known
   # Shell noise, plus any GLib source removed twice from our code (lib.js logs those as BAD-REMOVE).
   noise=$NOISE; [ "$n" = login ] && noise="$NOISE|$NOISE_LOGIN"
@@ -116,5 +135,5 @@ for f in "${files[@]}"; do
   [ "$fl" -gt 0 ] && status=1
 done
 [ "$tp" -eq 0 ] && { echo "no tests ran (bad filter?)"; status=1; }
-echo "total: $tp PASS, $tf FAIL in $((SECONDS - START)) s   (logs and screenshots: $OUT/<file>/)"
+echo "total: $tp PASS, $tf FAIL, $ts SKIP in $((SECONDS - START)) s   (logs and screenshots: $OUT/<file>/)"
 exit $status
