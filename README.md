@@ -67,7 +67,8 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 - `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with One Bar already enabled (`login.keyfile`), like a real login;
   `multimon.test.js` adds a second monitor; `tests/run.sh screenshots` also writes screenshots of every layout.
   Tests that need something the machine lacks print `SKIP` with the reason: without the Yaru icon theme (Fedora) the Yaru battery-glyph
-  test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`.
+  test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`. On a host with the ubuntu
+  session mode such a skip is a FAIL instead, so a skip there cannot hide a regression.
 - GNOME 51 is tested with the same suite in a headless Fedora 45 VM (KVM/QEMU, no libvirt), all in `~/VMs/one-bar-fedora45/` (`ONEBAR_VM_DIR`):
   put `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` in its `dl/` (verify it with `gpg --verify` and `sha256sum -c` against
   the signed `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` and https://fedoraproject.org/fedora.gpg), then `tests/vm.sh create` once
