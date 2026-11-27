@@ -162,11 +162,12 @@ export const run = harness(async () => {
         }
     });
     // ------------------------------------------------------------------ grabs during a drag, and the drawn cursor
-    await test('a modal dialog opened mid-drag (polkit, end session) stays clickable; the drag ends at the next motion after it', async () => {
+    await test('a modal dialog opened mid-drag (polkit, end session) stays clickable; its grab ends the drag', async () => {
         const E = await fresh();
         await startDrag(E);
         const st = modalDialog();
         await sleep(600);
+        ok(!E._dragCover && prefs().get_int('thickness') === 70, 'the dialog\'s grab ended the drag and stored its value');
         const [bx, by] = centre(st.button);
         ok(pickAt(bx, by) !== E._dragCover, `the cover is not over the dialog's button (${pickAt(bx, by)})`);
         await move(bx, by, 150);
@@ -178,11 +179,19 @@ export const run = harness(async () => {
         ok(!E._dragCover, 'the first motion after the dialog closed ended the drag');
         eq(prefs().get_int('thickness'), 70, 'the drag value was stored');
     });
-    await test('a modal dialog opened mid-drag and closed with Escape: the next motion ends the drag', async () => {
-        const E = await fresh();
+    await test('a modal dialog or quick settings opened mid-drag from the keyboard ends the drag; Escape closes the dialog', async () => {
+        let E = await fresh();
+        await startDrag(E);
+        panel().toggleQuickSettings();
+        await sleep(600);
+        ok(!E._dragCover && prefs().get_int('thickness') === 70, 'quick settings\' grab ended the drag and stored its value');
+        closeMenu(panel().statusArea.quickSettings.menu);
+        await button(Clutter.BUTTON_PRIMARY, false, 200);
+        E = await fresh();
         await startDrag(E);
         const st = modalDialog();
         await sleep(600);
+        ok(!E._dragCover, 'the dialog\'s grab ended the drag');
         await button(Clutter.BUTTON_PRIMARY, false, 200);
         await pressKey(Clutter.KEY_Escape);
         await sleep(400);

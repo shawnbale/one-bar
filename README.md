@@ -48,8 +48,8 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   a hidden (auto-hide) bar is clipped to a 1 px sliver so it never paints over a neighbouring monitor.
 - The overview's own dash is hidden while the extension runs, and again if another extension shows it (Ubuntu Dock's own dash is left alone).
 - An edge drag puts a transparent actor over the stage, below the modal dialogs, until the button is released (a client
-  window under the pointer would otherwise take the events; a dialog that opens mid-drag stays clickable); it also makes a
-  lost release harmless. The resize cursor is set on the bar only, never on the whole stage.
+  window under the pointer would otherwise take the events), or until a dialog or menu takes the grab mid-drag (the drag
+  then ends and keeps its value; the dialog stays clickable); it also makes a lost release harmless. The resize cursor is set on the bar only, never on the whole stage.
 - Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under fullscreen windows, as the stock panel does.
 - `disable()` undoes every change in reverse order (see `_do` in `extension.js`); a failing undo is logged
   and the rest still run, and a throw during `enable()` rolls back the same way. Each undo is registered before its
@@ -74,8 +74,8 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   the signed `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` and https://fedoraproject.org/fedora.gpg), then `tests/vm.sh create` once
   (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
   that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once, one run at a time; logs and screenshots come back to
-  `results/`); `tests/vm.sh stop` shuts it down (`start`, `reset`, `sync` and `ssh` are there too; `tests/vm.sh` alone prints the usage). SSH listens on 127.0.0.1:2251 only (`ONEBAR_VM_PORT`). GNOME 51's headless
-  startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell after 90 s without a started script and restarts the file (at most twice), and says so.
+  `results/`); `tests/vm.sh stop` shuts it down (`start`, `reset`, `sync` and `ssh` are there too; `tests/vm.sh` alone prints the usage). SSH listens on 127.0.0.1:2251 only (`ONEBAR_VM_PORT`), and the guest has no network otherwise (QEMU's `restrict=on`: no Internet, no host services; only `create` lifts it for the package install). GNOME 51's headless
+  startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell after 90 s without a started script and restarts the file (at most twice; the stalled log is kept as `log.tryN`), and says so. `login.test.js` is never restarted: One Bar is enabled during that startup, so a stall there fails the run.
 
 ## License
 GNU General Public License v3.0; see `LICENSE`.

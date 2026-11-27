@@ -41,7 +41,8 @@ run_one() {   # run_one file
   # Without Ubuntu's session mode (Fedora), the login test uses the plain user mode (and skips its Ubuntu Dock tests).
   [ "$n" = login ] && { BACKEND=keyfile; [ -e /usr/share/gnome-shell/modes/ubuntu.json ] && MODE=--mode=ubuntu; }
   # GNOME 51 with several shells at once sometimes never finishes its startup animation (no startup-complete, so the
-  # script never runs): a shell whose script has not started after 90 s is stopped and the file started again, twice at most.
+  # script never runs): a shell whose script has not started after 90 s is stopped and the file started again, twice at most
+  # (its log kept as log.tryN). Not login.test.js: One Bar is enabled during that startup, so a stall there could be ours.
   for try in 1 2 3; do
     R=$(mktemp -d -p "$RTBASE" obrt.XXXXXX); chmod 700 "$R"; echo "$R" >>"$T/runtime-dirs"
     [ "$n" = login ] && { rm -rf "$T/cfg"; mkdir -p "$T/cfg/glib-2.0/settings"; cp "$ROOT/tests/login.keyfile" "$T/cfg/glib-2.0/settings/keyfile"; }
@@ -50,13 +51,13 @@ run_one() {   # run_one file
       timeout "${ONEBAR_TIMEOUT:-420}" dbus-run-session -- gnome-shell --headless --wayland --no-x11 $MODE \
       $MON --automation-script="$f" >"$T/log" 2>&1 &
     pid=$!
-    for _ in $(seq 90); do { grep -q 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; } && break; sleep 1; done
+    for _ in $(seq 90); do { grep -qs 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; } && break; sleep 1; done
     # (The last try is waited for whatever it does.)
-    if [ $try = 3 ] || grep -q 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; then wait $pid; break; fi
+    if [ $try = 3 ] || [ "$n" = login ] || grep -qs 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; then wait $pid; break; fi
     echo "try $try: GNOME Shell's startup stalled (the script did not start in 90 s); restarted" >>"$T/stalls"
     # $pid is `timeout`, its child dbus-run-session, whose child is the gnome-shell started just above (only our own tree can match).
     # If pgrep finds no gnome-shell, nothing is killed and the wait below lasts until the timeout.
-    kill $(pgrep -x gnome-shell -P "$(pgrep -P $pid)") 2>/dev/null; wait $pid
+    kill $(pgrep -x gnome-shell -P "$(pgrep -P $pid)") 2>/dev/null; wait $pid; mv "$T/log" "$T/log.try$try"
   done
   while read -r R; do rm -rf "$R" 2>/dev/null; done <"$T/runtime-dirs"; true   # may fail while the portal fuse mount lingers
 }
@@ -77,7 +78,7 @@ problems() {
       if (rec != "" && (rec !~ noise || top ~ /one-bar@user[.]local\/(extension|widgets)[.]js/)) print substr(rec, 1, 400)
       rec = top = ""
     }
-    /^\(gnome-shell:[0-9]+\): [A-Za-z ]+-(CRITICAL|WARNING) \*\*|JS ERROR/ { flush(); rec = $0; next }
+    /^\(gnome-shell:[0-9]+\): [A-Za-z -]+-(CRITICAL|WARNING) \*\*|JS ERROR/ { flush(); rec = $0; next }
     /^(#[0-9]+ |[^ ]*@(resource|file):)/ && rec != "" && top == "" { top = $0 }
     /^(== Stack trace|#[0-9]+ |[^ ]*@(resource|file):)/ && rec != "" { rec = rec "\n    " substr($0, 1, 200); next }
     { flush() }
@@ -97,6 +98,7 @@ self_test() {
   printf '%s\n' "$C" "#0   7ffd b   $W:90 (1 @ 2)" '' >"$d/ours2"
   printf '%s\n' "$C" '' >"$d/notlogin"
   printf '%s\n' "GNOME Shell-Message: BAD-REMOVE 5 _cancelTimer@$W:146:29 <- x" >"$d/remove"
+  printf '%s\n' "(gnome-shell:1): GLib-GObject-CRITICAL **: 12:00:00.000: g_object_unref: assertion 'G_IS_OBJECT (object)' failed" '' >"$d/hyphen"
   local ok=1
   [ -z "$(problems "$d/stock" "$NOISE|$NOISE_LOGIN")" ] || { echo "self-test: stock noise was reported"; ok=; }
   for t in ours1 ours2; do
@@ -104,6 +106,7 @@ self_test() {
   done
   [ -n "$(problems "$d/notlogin" "$NOISE")" ] || { echo "self-test: login-only noise was allowed outside login"; ok=; }
   [ -n "$(problems "$d/remove" "$NOISE")" ] || { echo "self-test: BAD-REMOVE from our files was not reported"; ok=; }
+  [ -n "$(problems "$d/hyphen" "$NOISE")" ] || { echo "self-test: a CRITICAL of a hyphenated log domain was not reported"; ok=; }
   rm -rf "$d"
   [ -n "$ok" ]
 }

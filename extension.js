@@ -15,7 +15,8 @@
 // never spills onto a neighbour.
 // A thickness drag (bar edge or Icon size slider) moves the bar live and writes dconf once, at its end
 // (the slider's arrow keys and scroll steps write once per step). An edge drag covers the stage below the modal
-// dialogs (a dialog that opens mid-drag stays clickable); the resize cursor is set on the bar, never on the stage.
+// dialogs (a dialog that opens mid-drag stays clickable, and its grab ends the drag, as a menu's does); the resize
+// cursor is set on the bar, never on the stage.
 //
 // Layout: [Activities][Show Apps][app icons] ... [clock][tray arrow][quick settings, ending in the power glyph].
 //
@@ -110,9 +111,9 @@ export default class OneBar extends Extension {
             // It is destroyed here too, so a failed enable() (the dash not yet in the bar) leaves no orphan.
             this._do(() => (this._dash = new Dash()), () => {
                 // Mid-drag, a destroyed Dash would keep its DND drag monitor (it no longer hears the overview's item-drag-end).
-                this._dash._endItemDrag();
-                ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash[k] > 0 && GLib.source_remove(this._dash[k]));
-                this._dash.destroy();
+                this._dash?._endItemDrag();   // (?.: null when new Dash() threw)
+                ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash?.[k] > 0 && GLib.source_remove(this._dash[k]));
+                this._dash?.destroy();
             });
             // (Too many icons must not paint over the clock. 51's Dash is reactive, so overview clicks don't fall through: here it would cover the bar's empty space.)
             this._dash.set({x_expand: true, y_expand: true, clip_to_allocation: true, reactive: false});
@@ -120,7 +121,7 @@ export default class OneBar extends Extension {
             this._do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
                 () => global.focus_manager.remove_group(this._bar));
             this._do(() => Main.layoutManager.panelBox.remove_child(panel), () => {
-                Main.layoutManager.panelBox.insert_child_at_index(panel, 0);
+                reparent(panel, Main.layoutManager.panelBox, 0);   // (also when the removal never ran)
                 // After a failed enable() panelBox is not reallocated (same frame), so the stock code would not resize the corners.
                 Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(Main.layoutManager.panelBox.height));
             });
@@ -198,7 +199,8 @@ export default class OneBar extends Extension {
                 e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
                 ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
             this._on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
-            this._on(global.stage, 'notify::key-focus', () => this._scheduleAutoHide());
+            // A grab (modal dialog, menu) opened mid edge-drag takes the release: end the drag then.
+            this._on(global.stage, 'notify::key-focus', () => (Main.modalCount > 0 && this._dragCover && this._endDrag(), this._scheduleAutoHide()));
             this._on(settings, 'changed', () => this._apply(),
                 'changed::auto-hide', () => this._scheduleAutoHide());
             // Auto-hide must never hide a visible privacy indicator.
@@ -230,7 +232,7 @@ export default class OneBar extends Extension {
             this._on(St.Settings.get(), 'notify::gtk-icon-theme', alignBattery);
             this._do(() => qs._indicators.add_child(powerIcon = new St.Icon({icon_name: 'system-shutdown-symbolic',
                 style_class: 'system-status-icon', visible: false})),
-            () => (powerIcon.destroy(), systemInBox() && qs._indicators.set_child_above_sibling(qs._system, null)));
+            () => (powerIcon?.destroy(), systemInBox() && qs._indicators.set_child_above_sibling(qs._system, null)));
             hookSystem();
             syncPowerIcon();
             // Watch the privacy indicators, now and as they land (only those: each watch adds an undo, and other
@@ -455,7 +457,8 @@ export default class OneBar extends Extension {
             ['clock-bubble', '_bubble', ClockBubble],
         ]) {
             if (settings.get_boolean(key) !== !!this[prop])
-                this[prop] = this[prop] ? this[prop].destroy() : new Widget(side);
+                // (Stored before it is built: a build() that throws halfway leaves it to the undo's destroy().)
+                this[prop] ? (this[prop] = this[prop].destroy()) : (this[prop] = new Widget()).build(side);
             this[prop]?.setSide(side);
         }
     }

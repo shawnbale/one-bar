@@ -10,7 +10,7 @@ import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js'
 
 import {harness, closeMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources,
-    liveHandlers, liveSources, panel, POSITIONS, H, dashIcons, setFavorites, settings} from './lib.js';
+    liveHandlers, liveSources, panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets} from './lib.js';
 
 const watched = () => [panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
     global.stage, panel().statusArea.dateMenu, panel().statusArea.dateMenu.menu, panel().statusArea.quickSettings,
@@ -226,6 +226,64 @@ export const run = harness(async () => {
         disarm();
         eq(thrown, msg, 'enable() rethrows the failure');
     };
+    await test('a throw at any step of enable() (each change registered, then not run) rolls back to the stock shell, every undo coping', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const base = snapshot(), proto = Object.getPrototypeOf(ext().stateObj), realDo = proto._do, realLog = globalThis.logError;
+        const logged = [];
+        globalThis.logError = (e, ...a) => (logged.push(String(e)), realLog(e, ...a));   // disable() logs an undo that throws
+        defer(() => ((proto._do = realDo), (globalThis.logError = realLog)));
+        let step = 1;
+        for (; ; step++) {
+            let n = 0;
+            proto._do = function (change, undo) {
+                if (++n !== step)
+                    return realDo.call(this, change, undo);
+                this._undo.push(undo);
+                throw new Error('injected');
+            };
+            let thrown = null;
+            try {
+                ext().stateObj.enable();
+            } catch (e) {
+                thrown = e.message;
+            }
+            proto._do = realDo;
+            if (thrown === null) {   // past the last step: it enabled
+                ext().stateObj.disable();
+                break;
+            }
+            eq(thrown, 'injected', `step ${step} rethrown`);
+            await sleep(200);   // the stock panel reallocates
+            same(base, `after a throw at step ${step}`);
+            eq(logged, [], `no undo failed after a throw at step ${step}`);
+        }
+        ok(step > 30, `every step was tried (${step - 1})`);
+        await sleep(300);
+        same(base, 'after the sweep');
+    });
+    await test('a throw inside the build() of the tray or the clock bubble, after its popup exists, leaves no trace', async () => {
+        const {OverflowTray} = await widgets(), menu = panel().statusArea.dateMenu.menu, sweep = OverflowTray.prototype._sweep;
+        for (const [name, arm, disarm] of [
+            ['tray', () => (OverflowTray.prototype._sweep = () => {
+                throw new Error('injected');
+            }), () => (OverflowTray.prototype._sweep = sweep)],
+            ['clock bubble', () => (menu.connectObject = () => {
+                throw new Error('injected');
+            }), () => delete menu.connectObject]]) {
+            await fresh();
+            await disable();
+            await sleep(300);
+            const base = snapshot(), handlers = liveHandlers(...watched());
+            arm();
+            defer(disarm);
+            failedEnable(disarm);
+            await sleep(300);
+            same(base, `after a throw in the ${name}'s build()`);
+            eq(liveHandlers(...watched()), handlers, `no handler left by the ${name}`);
+        }
+    });
     await test('a throw halfway through _patchDash (its 2nd override) leaves no stock method patched', async () => {
         await fresh();
         await disable();
