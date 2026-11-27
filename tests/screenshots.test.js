@@ -5,11 +5,22 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
+import Pango from 'gi://Pango';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
 import {harness, closeMenu, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
-    barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale} from './lib.js';
+    barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale, near, eq, disable, settings} from './lib.js';
+
+// The theme's look of the bar or the stock panel `a` (colours, font), as scale.test.js's look() measures it.
+const rgba = c => c && [c.red, c.green, c.blue, c.alpha];
+function look(a) {
+    const n = a.get_theme_node(), f = n.get_font();
+    return {bg: rgba(n.get_background_color()), fg: rgba(n.get_foreground_color()), family: f.get_family(), weight: f.get_weight()};
+}
+const writeJson = (name, m) => Gio.File.new_for_path(`${GLib.getenv('ONEBAR_SHOTS')}/${name}.json`)
+    .replace_contents(JSON.stringify(m, null, 1), null, false, Gio.FileCreateFlags.NONE, null);
 
 const shot = async name => ok(Gio.File.new_for_path(await screenshot(name)).query_exists(null), name);
 
@@ -43,8 +54,7 @@ async function shotWithGeometry(name, E, extra = {}) {
     ok(apart(m.clock, m.quickSettings), `${name}: the clock ${m.clock} and quick settings ${m.quickSettings} do not overlap`);
     for (const popup of ['menu', 'tray', 'bubble'].map(k => m[k]).filter(Boolean))
         ok(within(popup, [0, 0, global.stage.width, global.stage.height]) && apart(popup, m.bar), `${name}: popup ${popup} is on screen, clear of the bar ${m.bar}`);
-    const file = Gio.File.new_for_path(`${GLib.getenv('ONEBAR_SHOTS')}/${name}.json`);
-    file.replace_contents(JSON.stringify(m, null, 1), null, false, Gio.FileCreateFlags.NONE, null);
+    writeJson(name, m);
     await shot(name);
 }
 
@@ -141,4 +151,98 @@ export const run = harness(async () => {
                 await shot(`yaru-layout-${pos}-${t}`);
             }
     });
+
+    // ---- The three refinements as they look (refine-*: compared across platforms by tests/ shots-refine scripts).
+    await test('screenshots: refine-clock: a one-digit 12-hour time in a vertical clock, left and right at 32, 48 and 64, centred on its ink', async () => {
+        const dm = Main.panel.statusArea.dateMenu, real = dm._clock, label = dm._clockDisplay;
+        defer(() => ((dm._clock = real), (label.text = real.clock)));
+        dm._clock = {clock: 'Nov 27  7:05 PM'};   // what GNOME's 12-hour WallClock shows at 7:05 PM (see scale.test.js)
+        for (const t of [32, 48, 64])
+            for (const pos of ['left', 'right']) {
+                const E = await fresh({position: pos, thickness: t});
+                label.text = dm._clock.clock;   // the stock binding's next tick
+                await sleep(500);
+                eq(label.text, 'Nov 27 7:05 PM', `${pos} ${t}: shown without the pad`);
+                const layout = label.clutter_text.get_layout(), lineW = label.clutter_text.width;
+                const bytes = new TextEncoder().encode(label.text), it = layout.get_iter();
+                let line = null;
+                do {
+                    const s = new TextDecoder().decode(bytes.slice(it.get_index(), it.get_index() + it.get_line_readonly().length));
+                    if (s.includes('7:05')) {
+                        const [ink] = it.get_line_extents();
+                        line = [ink.x / Pango.SCALE, ink.width / Pango.SCALE];
+                        break;
+                    }
+                } while (it.next_line());
+                ok(line, `${pos} ${t}: a line holds the time`);
+                near(line[0] + line[1] / 2, lineW / 2, 1.5, `${pos} ${t}: the time line is centred on its ink`);
+                const [bx, , bw] = rect(E._bar), [lx, , lw] = rect(label);
+                near(lx + lw / 2, bx + bw / 2, 2, `${pos} ${t}: the clock label is centred across the bar`);
+                await shotWithGeometry(`refine-clock-${pos}-${t}`, E, {timeLine: line, clockLabelWidth: lineW});
+            }
+    });
+    await test('screenshots: refine-indicators: AppIndicator-like indicators (em-sized, fixed 16 px, compact) centred across a vertical bar, left and right at 32, 48 and 64', async () => {
+        const make = (name, size, buttonStyle) => {   // as in scale.test.js's third-party indicator test
+            const b = new PanelMenu.Button(0.5, name), box = new St.BoxLayout({style_class: 'panel-status-indicators-box'});
+            const icon = new St.Icon({icon_name: 'dialog-information-symbolic', style_class: 'system-status-icon'});
+            if (size)
+                icon.set({style: 'padding: 0', height: size, icon_size: size});
+            box.add_child(icon);
+            b.add_child(box);
+            b.set_style(buttonStyle ?? null);
+            Main.panel.addToStatusArea(name, b, 0, 'right');
+            defer(() => b.destroy());
+            return icon;
+        };
+        const icons = {em: make('fakeEm'), fixed16: make('fakeFixed', 16), compact: make('fakeCompact', 16, '-natural-hpadding: 10px')};
+        for (const t of [32, 48, 64])
+            for (const pos of ['left', 'right']) {
+                const E = await fresh({position: pos, thickness: t, 'overflow-tray': false});
+                await sleep(400);
+                const [bx, , bw] = rect(E._bar), fake = {};
+                for (const [name, icon] of Object.entries(icons)) {
+                    const r = rect(icon);
+                    fake[name] = rounded(icon);
+                    near(r[0] + r[2] / 2, bx + bw / 2, 1, `${pos} ${t}: the ${name} indicator's icon is centred across the bar`);
+                }
+                await shotWithGeometry(`refine-indicators-${pos}-${t}`, E, {fakeIcons: fake, barCentre: bx + bw / 2});
+            }
+    });
+    for (const [what, name] of [['overview', 'refine-overview'], ['style', 'refine-style']]) {
+        await test(`screenshots: ${name}: ${what === 'overview' ? 'the overview open' : 'the bar'} in the light and the dark style, with the stock panel's look measured to compare`, async () => {
+            const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), old = iface.get_string('color-scheme');
+            defer(() => iface.set_string('color-scheme', old));
+            const seen = {};
+            for (const [scheme, key] of [['prefer-light', 'light'], ['prefer-dark', 'dark']]) {
+                iface.set_string('color-scheme', scheme);
+                await disable();
+                await sleep(1500);   // the shell reloads its stylesheet
+                const stock = look(Main.panel);
+                Main.overview.show();
+                await sleep(1200);
+                const stockOverview = look(Main.panel);
+                Main.overview.hide();
+                await sleep(1200);
+                const E = await fresh({position: 'left', thickness: 48});
+                await sleep(500);
+                if (what === 'overview') {
+                    Main.overview.show();
+                    await sleep(1200);
+                }
+                const bar = look(E._bar), want = what === 'overview' ? stockOverview : stock;
+                await shotWithGeometry(`${name}-${key}`, E, {scheme, barLook: bar, stockLook: stock, stockOverviewLook: stockOverview,
+                    overviewVisible: Main.overview.visible});
+                eq(bar, want, `${scheme}: the bar's look equals the stock panel's${what === 'overview' ? ' in the overview' : ''}`);
+                seen[key] = {stock, stockOverview};
+                if (what === 'overview') {
+                    Main.overview.hide();
+                    await sleep(1000);
+                }
+            }
+            ok(JSON.stringify(seen.light.stock.bg) !== JSON.stringify(seen.dark.stock.bg), 'the light and the dark style differ in the panel background');
+            if (what === 'overview')
+                ok(['light', 'dark'].some(k => JSON.stringify(seen[k].stock.bg) !== JSON.stringify(seen[k].stockOverview.bg)),
+                    'the stock theme styles the panel differently in the overview (else this test cannot tell the look from the plain one)');
+        });
+    }
 });
