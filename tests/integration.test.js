@@ -114,12 +114,8 @@ export const run = harness(async () => {
             const late = [new St.BoxLayout(), new St.BoxLayout()];
             qs._indicators.add_child(late[0]);
             qs._indicators.insert_child_below(late[1], qs._brightness);
-            if (battery) {
-                eq(kids().indexOf(qs._system), kids().indexOf(qs._brightness) - 1, `battery: the system indicator leads the non-privacy icons: ${names()}`);
-                ok(kids().at(-1) === power && power.visible, `battery: our power icon ends the group: ${names()}`);
-            } else {
-                ok(kids().at(-1) === qs._system && !power.visible, `no battery: the system indicator (the power glyph) ends the group, ours hidden: ${names()}`);
-            }
+            ok(kids().at(-1) === (battery ? power : qs._system) && power.visible === battery, `battery ${battery}: the power glyph (ours with a battery, else the system indicator) ends the group: ${names()}`);
+            battery && eq(kids().indexOf(qs._system), kids().indexOf(qs._brightness) - 1, `the system indicator leads the non-privacy icons: ${names()}`);
             late.forEach(a => a.destroy());
         }
     });

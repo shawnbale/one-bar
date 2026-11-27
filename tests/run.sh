@@ -29,10 +29,9 @@ run_one() {   # run_one file
   local f=$1 n; n=$(basename "$f" .test.js)
   local T=$OUT/$n R try pid
   local MON='--virtual-monitor 1920x1080'; [ "$n" = multimon ] && MON+=' --virtual-monitor 1280x720'
-  mkdir -p "$T/data/gnome-shell/extensions" "$T/shots"
+  mkdir -p "$T/data/gnome-shell/extensions" "$T/data/applications" "$T/shots"
   ln -s "$ROOT" "$T/data/gnome-shell/extensions/one-bar@user.local"
   # 30 dummy apps, sorted after the real ones: the 30-favourites tests need 30 apps (Fedora's GNOME has fewer).
-  mkdir -p "$T/data/applications"
   for i in $(seq -w 30); do printf '[Desktop Entry]\nType=Application\nName=Test %s\nExec=true\nIcon=application-x-executable\n' "$i" \
     >"$T/data/applications/zz-onebar-test-$i.desktop"; done
   # login.test.js starts like a real Ubuntu login: --mode=ubuntu (Yaru, Ubuntu Dock enabled by the mode) with One Bar

@@ -226,11 +226,7 @@ export default class OneBar extends Extension {
             this._on(St.Settings.get(), 'notify::gtk-icon-theme', alignBattery);
             this._do(() => qs._indicators.add_child(powerIcon = new St.Icon({icon_name: 'system-shutdown-symbolic',
                 style_class: 'system-status-icon', visible: false})),
-            () => {
-                powerIcon.destroy();
-                if (systemInBox())
-                    qs._indicators.set_child_above_sibling(qs._system, null);
-            });
+            () => (powerIcon.destroy(), systemInBox() && qs._indicators.set_child_above_sibling(qs._system, null)));
             hookSystem();
             syncPowerIcon();
             // Watch the privacy indicators, now and as they land (only those: each watch adds an undo, and other

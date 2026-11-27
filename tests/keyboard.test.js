@@ -108,15 +108,12 @@ export const run = harness(async () => {
         };
         const all = rows.map(name);
         eq(all, ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover']);
-        for (const [key, label] of [[Clutter.KEY_Down, 'Down'], [Clutter.KEY_Tab, 'Tab']]) {
+        for (const [key, label] of [[Clutter.KEY_Down, 'Down'], [Clutter.KEY_Tab, 'Tab'], [Clutter.KEY_Up, 'Up']]) {
             const seen = await walk(key, all.length * 2);
             ok(all.every(n => seen.includes(n)), `${label} reaches every row: ${seen}`);
             ok(seen.every(n => n !== null), `${label} never leaves the menu: ${seen}`);
             eq(seen.slice(0, all.length), seen.slice(all.length), `${label} cycles through the rows: wraps from the last to the first`);
         }
-        const up = await walk(Clutter.KEY_Up, all.length * 2);
-        ok(all.every(n => up.includes(n)), `Up reaches every row: ${up}`);
-        eq(up.slice(0, all.length), up.slice(all.length), 'Up wraps from the first to the last');
         // On the slider row (reached by keys alone) Right and Left change the thickness, then Space toggles a switch.
         for (let i = 0; i < all.length && name(row()) !== 'Icon size'; i++)
             await pressKey(Clutter.KEY_Down);

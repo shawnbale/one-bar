@@ -4,8 +4,8 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, closeMenu, showMenu, test, ok, eq, defer, fresh, setPrefs, enable, disable, inst, settings, prefs, sleep, move, button,
-    click, rclick, pressKey, parkPointer, centre, rect, snapshot, same, addFake, barBackground, pickAt, sliver, resizeStrip,
+import {harness, closeMenu, test, ok, eq, defer, fresh, enable, disable, inst, settings, prefs, sleep, move, button,
+    click, rclick, pressKey, parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip,
     thickness, visiblePx, trackSources, liveHandlers, liveSources, panel, POSITIONS, uiScale, ext, H} from './lib.js';
 
 const watched = () => [panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
@@ -70,33 +70,6 @@ export const run = harness(async () => {
             ok(!E._menu.isOpen, `Escape closed it ${pos}`);
             eq(visiblePx(pos), 1, `hides afterwards ${pos}`);
         }
-    });
-
-    await test('right-click on the empty dash space next to the icons opens the menu (all positions)', async () => {
-        for (const pos of POSITIONS) {
-            const E = await fresh({position: pos});
-            await sleep(500);
-            const [x0, y0, w, h] = rect(E._dash);
-            // The dash fills the bar; its icons sit at the start, so the far end of it is empty.
-            const [x, y] = w > h ? [x0 + w - 20, y0 + h / 2] : [x0 + w / 2, y0 + h - 20];
-            ok(!E._dash._box.contains(pickAt(x, y)), `no icon at the empty dash space ${pos}`);   // the dash (51: reactive) or the bar (50)
-            await rclick(x, y);
-            await sleep(500);
-            ok(E._menu.isOpen, `menu opened from the empty dash space ${pos}`);
-            await pressKey(Clutter.KEY_Escape);
-            await sleep(500);
-        }
-    });
-
-    await test('moving the bar to another edge closes an open menu at once, without its animation', async () => {
-        const E = await fresh({position: 'bottom'});
-        showMenu(E._menu);
-        ok(E._menu.isOpen, 'menu open');
-        prefs().set_string('position', 'top');
-        ok(!E._menu.isOpen && !E._menu._boxPointer.visible, 'menu closed and hidden in the same frame');
-        // GNOME 50 logs a JS ERROR from layout.js _updateRegions (a destroyed BoxPointer) when the next test's disable()
-        // destroys a menu that was opened in the same frame, before any frame ran: give it one.
-        await sleep(300);
     });
 
     await test('drag-resize, then right-click, then toggles still work (all positions)', async () => {

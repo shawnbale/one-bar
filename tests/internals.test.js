@@ -3,11 +3,10 @@
 // Shell APIs that 51 removed (the extension must not use them).
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
-import St from 'gi://St';
 import {Dash} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, fresh, inst, ext, disable, sleep, move, click, rclick, button, pressKey, parkPointer, centre, rect,
+import {harness, test, ok, eq, fresh, prefs, ext, disable, sleep, move, click, rclick, button, pressKey, parkPointer, centre, rect,
     addFake, barBackground, pickAt, dashIcons, positionRow, closeMenu, showMenu, visiblePx, sliver, uiScale, defer, panel,
     POSITIONS} from './lib.js';
 
@@ -43,13 +42,15 @@ export const run = harness(async () => {
         await sleep(300);   // (a menu opened and destroyed in the same frame logs a stock JS ERROR on 50, see flows.test.js)
     });
 
-    await test('monitors-changed closes an open context menu in the same frame, without its animation', async () => {
-        const E = await fresh();
-        showMenu(E._menu);
-        ok(E._menu.isOpen && E._menu._boxPointer.visible, 'menu open');
-        Main.layoutManager.emit('monitors-changed');
-        ok(!E._menu.isOpen && !E._menu._boxPointer.visible, 'menu closed and hidden in the same frame');
-        await sleep(300);
+    await test('monitors-changed and a position change close an open context menu in the same frame, without its animation', async () => {
+        for (const trigger of [() => Main.layoutManager.emit('monitors-changed'), () => prefs().set_string('position', 'top')]) {
+            const E = await fresh();
+            showMenu(E._menu);
+            ok(E._menu.isOpen && E._menu._boxPointer.visible, 'menu open');
+            trigger();
+            ok(!E._menu.isOpen && !E._menu._boxPointer.visible, 'menu closed and hidden in the same frame');
+            await sleep(300);   // (a menu destroyed in the frame it opened logs a stock JS ERROR on 50: layout.js _updateRegions)
+        }
     });
 
     await test('Ctrl+Alt+Tab: "Top Bar" is retargeted to the bar, every other item is left alone (51 has a permanent "Windows" item), disable restores the list', async () => {
@@ -61,11 +62,10 @@ export const run = harness(async () => {
         ok(itemOf('Top Bar').root === panel(), 'Top Bar is the stock panel');
         // 51 registers a permanent "Windows" item with root global.window_group in the constructor (50 builds it in popup(); the
         // overview's own "Windows" group, root WorkspacesDisplay, exists on both).
-        log(`Ctrl+Alt+Tab items before enable: ${before.map(([n, root]) => `${n}:${root === global.window_group ? 'window_group' : root.constructor.name}`)}`);
         const E = await fresh();
         const during = snap();
         eq(during.filter(([n]) => n === 'Top Bar').length, 1, 'still one Top Bar item');
-        ok(itemOf('Top Bar').root === E._bar, 'Top Bar is our bar');
+        ok(itemOf('Top Bar').root === E._bar && itemOf('Top Bar').proxy.mapped, 'Top Bar is our bar, and its proxy is mapped (popup() lists only mapped proxies)');
         ok(!during.some(([n, root]) => root === panel()), 'no item points at the off-stage panel');
         ok(!during.some(([n, root]) => n !== 'Top Bar' && root === E._bar), 'the bar is in no other item');
         for (const [n, root, proxy, cb] of before.filter(([n]) => n !== 'Top Bar'))
@@ -77,15 +77,6 @@ export const run = harness(async () => {
         eq(after.length, before.length, 'the same number of items after disable');
         for (const [n, root, proxy, cb] of before)
             ok(after.some(([n2, r2, p2, c2]) => n2 === n && r2 === root && p2 === proxy && c2 === cb), `${n} is back as it was`);
-        await fresh();
-    });
-
-    await test('Ctrl+Alt+Tab: the popup would list the bar (its "Top Bar" item has a mapped proxy)', async () => {
-        const E = await fresh(), top = itemOf('Top Bar');
-        // CtrlAltTabManager.popup() lists the items whose `proxy` is mapped (it sorts by the proxy's position).
-        log(`Ctrl+Alt+Tab Top Bar: root ${top.root === E._bar ? 'bar' : top.root}, proxy ${top.proxy === E._bar ? 'bar' : top.proxy === panel() ? 'stock panel' : top.proxy}, ` +
-            `proxy mapped ${top.proxy.mapped}; listed: ${items().filter(i => i.proxy.mapped).map(i => i.name)}`);
-        ok(top.proxy.mapped, 'the Top Bar item\'s proxy is mapped, so the popup lists it');
     });
 
     await test('focus groups: the stock Dash registers itself as a group (Tab would be stuck in it); in our bar the group is the bar', async () => {
@@ -113,9 +104,6 @@ export const run = harness(async () => {
             await rclick(x, y);
             await sleep(400);
             ok(E._menu.isOpen, `right-click opens the menu ${pos}`);
-            await pressKey(Clutter.KEY_Escape);
-            await sleep(300);
-            ok(!E._menu.isOpen, `Escape closes it ${pos}`);
         }
         const E = await fresh({'auto-hide': true});
         await sleep(1000);
@@ -129,7 +117,7 @@ export const run = harness(async () => {
         eq(visiblePx('bottom'), 1, 'hides after it leaves');
     });
 
-    await test('a click away from the open menu closes it; so does Escape; a click on a menu row does not close the menu of another row', async () => {
+    await test('a click away from the open menu closes it; a click on a menu row does not close the menu of another row', async () => {
         for (const pos of ['bottom', 'left']) {
             const E = await fresh({position: pos});
             await rclick(...barBackground());
@@ -145,9 +133,6 @@ export const run = harness(async () => {
         await click(...centre(positionRow(E)));
         await sleep(400);
         ok(E._menu.isOpen && positionRow(E).menu.isOpen, 'a click on the Position row opens its submenu and keeps the menu');
-        await pressKey(Clutter.KEY_Escape);
-        await sleep(300);
-        ok(!E._menu.isOpen, 'Escape closes the menu');
     });
 
     await test('the focused bar toggles the settings menu with Return and Space and opens it with the arrow key that points away from the bar, at every position', async () => {

@@ -5,7 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import Clutter from 'gi://Clutter';
 
-import {harness, startup, test, ok, eq, near, inst, ext, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
+import {harness, startup, test, ok, eq, near, inst, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
     resizeStrip, thickness, rect, uiScale, dashIcons, span, skip, hasExtension} from './lib.js';
 
 const DOCK = 'ubuntu-dock@ubuntu.com';

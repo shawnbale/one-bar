@@ -11,7 +11,6 @@ import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 import {harness, closeMenu, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
     barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale} from './lib.js';
 
-const P = () => Main.panel;
 const shot = async name => ok(Gio.File.new_for_path(await screenshot(name)).query_exists(null), name);
 
 
