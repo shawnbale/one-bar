@@ -160,7 +160,7 @@ export default class OneBar extends Extension {
                 : Main.overview.visible ? (Main.overview.dash.showAppsButton.checked = true) : Main.overview.showApps());
             this._on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
             this._on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
-            this._on(Main.layoutManager, 'monitors-changed', () => (this._endDrag(), this._menu.close(), this._fillMonitorMenu(), this._apply()));   // a drag's cover has the old stage size; an open menu would stay on the old monitor
+            this._on(Main.layoutManager, 'monitors-changed', () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));   // a drag's cover has the old stage size; an open menu would stay on the old monitor
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
             // (_apply() resizes them too.)
             this._on(Main.layoutManager.panelBox, 'notify::allocation', () => this._sizeCorners());
@@ -171,8 +171,8 @@ export default class OneBar extends Extension {
             // Icons must fit the dash's real length, not the whole monitor.
             // (vertical bar: the dash then runs along y.)
             this._on(this._dash._box, 'child-added', () => this._sizeSeparator());   // the stock dash creates it icon-tall
-            this._on(this._dash, 'notify::allocation', () =>
-                this._dash.setMaxSize(this._edgeDir[0] ? this._dash.height : this._dash.width, this._thicknessPx));
+            this._on(this._dash, 'notify::allocation', d =>
+                d.setMaxSize(this._edgeDir[0] ? d.height : d.width, this._thicknessPx));
             // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
             this._on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
             // A wrapped (vertical) clock changes height when its text does (format settings).
@@ -332,7 +332,12 @@ export default class OneBar extends Extension {
         slider.x_expand = true;
         sizeItem.add_child(sizeItem.label = new St.Label({text: 'Icon size', y_align: Clutter.ActorAlign.CENTER}));   // .label, like PopupMenuItem
         sizeItem.add_child(slider);
-        sizeItem.connect('key-press-event', (_item, e) => slider.emit('key-press-event', e));   // arrow keys
+        // Arrow keys: 0.1 per press, as the stock slider does. (51's Slider takes its keys from a binding pool that a
+        // forwarded event doesn't reach; step() is on both.)
+        sizeItem.connect('key-press-event', (_item, e) => {
+            const dir = {[Clutter.KEY_Right]: 1, [Clutter.KEY_Left]: -1}[e.get_key_symbol()];
+            return dir ? (slider.step(5 * dir * (slider.get_text_direction() === Clutter.TextDirection.RTL ? -1 : 1)), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE;
+        });
         // A pointer drag moves the bar live and writes dconf once, at its end; arrow keys write at once.
         slider.connect('drag-begin', () => (this._liveThickness = this._thickness()));
         slider.connect('drag-end', () => this._commitThickness());
@@ -408,7 +413,7 @@ export default class OneBar extends Extension {
         const vertical = dx !== 0, [w, h] = vertical ? [thickPx, monitor.height] : [monitor.width, thickPx];
         const sideChanged = side !== this._side;
         if (sideChanged)
-            this._menu.close();   // the open menu is anchored to the old edge
+            this._menu.close({animate: false});   // the open menu is anchored to the old edge (an object: 51's signature; 50 reads it as NONE)
         this._side = side;
         this._edgeDir = [dx, dy];   // unit vector toward the bar's edge; [0] !== 0 means a vertical bar
 
@@ -612,8 +617,8 @@ export default class OneBar extends Extension {
             Main.uiGroup.insert_child_below(this._dragCover = new St.Widget({reactive: true, cursor_type: this._bar.cursor_type,
                 width: global.stage.width, height: global.stage.height}), Main.layoutManager.modalDialogGroup);
             return Clutter.EVENT_STOP;
-        } else if (type === BUTTON_PRESS && e.get_button() === 3 && target === bar) {
-            // Right-click only counts on the bar background, not on an indicator or app icon.
+        } else if (type === BUTTON_PRESS && e.get_button() === 3 && (target === bar || target === this._dash)) {
+            // Right-click only counts on the bar background (51's Dash is reactive and covers its empty space), not on an indicator or app icon.
             this._menu.setSourceAlignment(dx ? (y - bar.y) / bar.height : (x - bar.x) / bar.width);
             this._menu.toggle();
             return Clutter.EVENT_STOP;
