@@ -5,16 +5,118 @@ import Gio from 'gi://Gio';
 import St from 'gi://St';
 import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {harness, closeMenu, showMenu, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS, uiScale,
     settings, inst, rclick, barBackground, centre, disable, enable, pickAt, W, H, skip, hasIconTheme} from './lib.js';
 
 const qs = () => Main.panel.statusArea.quickSettings;
+// The theme's look of the bar or the stock panel `a`: colours and font (not its size: the bar sets that from its thickness),
+// and those of its focused clock button (the focus ring carries the accent colour).
+const rgba = c => c && [c.red, c.green, c.blue, c.alpha];
+function look(a) {
+    const n = a.get_theme_node(), f = n.get_font(), clock = Main.panel.statusArea.dateMenu;
+    clock.grab_key_focus();
+    const c = clock.get_theme_node();
+    global.stage.set_key_focus(null);
+    return {bg: rgba(n.get_background_color()), fg: rgba(n.get_foreground_color()), family: f.get_family(), weight: f.get_weight(),
+        focusBg: rgba(c.get_background_color()), focusFg: rgba(c.get_foreground_color()), focusShadow: rgba(c.get_box_shadow()?.color)};
+}
 const icons = () => qs()._indicators.get_children().flatMap(c => c.visible ? [c, ...c.get_children()] : [])
     .filter(c => c.get_theme_node && c.style_class?.includes('system-status-icon') && c.mapped);
 const iconSize = a => a.get_theme_node().get_length('icon-size') / uiScale();
 
 export const run = harness(async () => {
+    await test('scale: a one-digit 12-hour time in a vertical clock is centred on its own digits (no figure-space pad)', async () => {
+        const dm = Main.panel.statusArea.dateMenu, real = dm._clock, label = dm._clockDisplay;
+        defer(() => ((dm._clock = real), (label.text = real.clock)));
+        dm._clock = {clock: 'Nov 27\u2002\u20077:05 PM'};   // what GNOME's 12-hour WallClock shows at 7:05 PM
+        for (const pos of ['left', 'right']) {
+            await fresh({position: pos});
+            label.text = dm._clock.clock;   // the stock binding's next tick
+            await sleep(300);
+            eq(label.text, 'Nov 27\u20027:05 PM', `${pos}: shown without the pad`);
+            const layout = label.clutter_text.get_layout(), lineW = label.clutter_text.width;
+            const bytes = new TextEncoder().encode(label.text), it = layout.get_iter();   // (Pango indices count UTF-8 bytes)
+            while (!new TextDecoder().decode(bytes.slice(it.get_index(), it.get_index() + it.get_line_readonly().length)).includes('7:05'))
+                ok(it.next_line(), 'a line holds the time');
+            const [ink] = it.get_line_extents();   // in layout coordinates, Pango units
+            near((ink.x + ink.width / 2) / Pango.SCALE, lineW / 2, 1.5, `${pos}: the time line is centred on its ink`);
+            settings().set_string('position', 'bottom');
+            await sleep(300);
+            eq(label.text, dm._clock.clock, `${pos}: a horizontal bar shows the stock text again`);
+            settings().set_string('position', pos);
+            await sleep(300);
+            await disable();
+            eq(label.text, dm._clock.clock, `${pos}: disable restores the stock text`);
+        }
+    });
+    await test('scale: third-party indicators (AppIndicator-like: a content box with an em-sized, a fixed 16 px or a compact icon) are centred across a vertical bar at 32, 48 and 64, also when they arrive late', async () => {
+        // An AppIndicator (ubuntu-appindicators, appindicatorsupport) is a PanelMenu.Button holding a 'panel-status-indicators-box'
+        // with its icon: fixed-size (its own icon-size setting, 16 px), `padding: 0`, and in compact mode `-natural-hpadding: 10px`.
+        const make = (name, size, buttonStyle) => {
+            const b = new PanelMenu.Button(0.5, name), box = new St.BoxLayout({style_class: 'panel-status-indicators-box'});
+            const icon = new St.Icon({icon_name: 'dialog-information-symbolic', style_class: 'system-status-icon'});
+            if (size)
+                icon.set({style: 'padding: 0', height: size, icon_size: size});
+            box.add_child(icon);
+            b.add_child(box);
+            b.set_style(buttonStyle ?? null);
+            Main.panel.addToStatusArea(name, b, 0, 'right');
+            defer(() => b.destroy());
+            return icon;
+        };
+        const icons = {em: make('fakeEm'), fixed16: make('fakeFixed', 16), compact: make('fakeCompact', 16, '-natural-hpadding: 10px')};
+        for (const [pos, t] of [['left', 32], ['right', 48], ['left', 64]]) {
+            const E = await fresh({position: pos, thickness: t, 'overflow-tray': false});
+            icons.late ??= make('fakeLate', 16);   // added while the bar is up
+            await sleep(400);
+            const [bx, , bw] = rect(E._bar);
+            for (const [name, icon] of Object.entries(icons)) {
+                const [x, , w] = rect(icon);
+                near(x + w / 2, bx + bw / 2, 1, `${pos} ${t}: the ${name} indicator's icon is centred across the bar`);
+            }
+        }
+    });
+    await test('scale: the bar takes the stock panel\'s colours and font from the theme, in light and dark styles and in the overview', async () => {
+        const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), old = iface.get_string('color-scheme');
+        defer(() => iface.set_string('color-scheme', old));
+        for (const scheme of ['prefer-light', 'prefer-dark']) {
+            iface.set_string('color-scheme', scheme);
+            await disable();
+            await sleep(1500);   // the shell reloads its stylesheet
+            const stock = look(Main.panel);
+            Main.overview.show();
+            await sleep(1200);
+            const stockOverview = look(Main.panel);
+            Main.overview.hide();
+            await sleep(1200);
+            const E = await fresh({position: 'left'});
+            eq(look(E._bar), stock, `${scheme}: the bar looks like the stock panel`);
+            Main.overview.show();
+            await sleep(1200);
+            eq(look(E._bar), stockOverview, `${scheme}: in the overview too`);
+            Main.overview.hide();
+            await sleep(1200);
+            eq(look(E._bar), stock, `${scheme}: and back`);
+        }
+    });
+    await test('scale: GNOME Settings changes made while One Bar runs reach the bar live, as they reach the stock panel: style, accent colour, font', async () => {
+        const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), keys = ['color-scheme', 'accent-color', 'font-name'];
+        const saved = keys.map(k => iface.get_value(k));
+        defer(() => keys.forEach((k, i) => iface.set_value(k, saved[i])));
+        for (const [key, value] of [['color-scheme', 'prefer-light'], ['accent-color', 'green'], ['font-name', 'Monospace 12'],
+            ['color-scheme', 'prefer-dark'], ['accent-color', 'purple'], ['font-name', 'Sans 10']]) {
+            const E = await fresh({position: 'left'});
+            await sleep(500);
+            iface.set_string(key, value);   // while the bar is up
+            await sleep(1500);   // the shell restyles
+            const bar = look(E._bar);
+            await disable();
+            await sleep(1500);
+            eq(bar, look(Main.panel), `after ${key} = ${value}, the bar looks like the stock panel`);
+        }
+    });
     await test('scale: system icons grow with the thickness', async () => {
         let last = 0;
         for (const t of [32, 48, 64, 96]) {
