@@ -188,6 +188,8 @@ export function setFavorites(n) {
     const ids = n === undefined ? ['org.gnome.Nautilus.desktop', 'org.gnome.TextEditor.desktop']
         : Shell.AppSystem.get_default().get_installed().filter(a => a.should_show())
             .map(a => a.get_id()).sort().slice(0, n);
+    if (ids.length < n)
+        throw new Error(`only ${ids.length} apps for ${n} favourites (run.sh adds 70 dummy apps)`);
     shellSettings().set_strv('favorite-apps', ids);
     return ids;
 }

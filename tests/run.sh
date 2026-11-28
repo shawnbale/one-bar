@@ -132,6 +132,8 @@ self_test() {
 self_test || { rmdir "$OUT"; exit 2; }
 [ "$FILTER" = --self-test ] && { rmdir "$OUT"; echo "self-test: the log filter is fine"; exit 0; }
 
+v=$(gnome-shell --version | grep -o '[0-9][0-9]*' | head -1)
+grep -q "\"$v\"" "$ROOT/metadata.json" || echo "note: metadata.json lists no GNOME $v: the extension will not load (shell-version)" >&2
 START=$SECONDS
 # At most ONEBAR_JOBS shells at once (default 8): with all of them in parallel the machine overloads and D-Bus activation times out.
 for f in "${files[@]}"; do

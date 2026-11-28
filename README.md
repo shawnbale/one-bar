@@ -83,7 +83,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which One Bar does not support. `tests/vm.sh create` sets a VM up once
   (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
   that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once; logs and screenshots come back to
-  `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run` runs them all in turn. Only one VM runs at a time on the
+  `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run` runs them all in turn. `tests/vm.sh update ['command']` upgrades a VM's packages (or runs the command) on its clean snapshot, with the network on, and makes the result the new snapshot; `ONEBAR_VM=all` takes `update` and `stop` too. Only one VM runs at a time on the
   host (a lock in `~/VMs`; each takes 6 GB). `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync`
   and `ssh` are there too; `tests/vm.sh` alone prints the usage). Each VM has network access (QEMU user
   networking; the user chose this over the earlier `restrict=on`) and an Intel HDA sound card: silent in test runs, played

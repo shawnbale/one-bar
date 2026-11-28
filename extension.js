@@ -180,7 +180,7 @@ export default class OneBar extends Extension {
             this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
             this._on(ctx, 'changed', () => this._apply());
-            this._boxes.forEach(b => this._on(b, 'child-added', () => (this._setPopupSides(this._side), this._centreIndicators(this._vertical))));
+            this._boxes.forEach(b => this._on(b, 'child-added', () => (this._setPopupSides(this._side), this._vertical && this._centreIndicators(true))));
             // The stock panel's 'overview' look (transparent in the overview): the bar is #panel too, so the theme does the rest.
             this._on(Main.overview, 'showing', () => this._bar.add_style_pseudo_class('overview'),
                 'hiding', () => this._bar.remove_style_pseudo_class('overview'));
@@ -502,6 +502,7 @@ export default class OneBar extends Extension {
             ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child()])
             a && (a.orientation = o);   // another extension may have destroyed or emptied Activities
         this._bar.style_class = vertical ? 'one-bar-vertical' : '';
+        const wasVertical = this._vertical;
         this._vertical = vertical;
         this._alignBattery();
         // The theme sizes its panel and icons in em: a font size of thickness/PANEL_EM scales them all.
@@ -524,7 +525,7 @@ export default class OneBar extends Extension {
         const [, need] = vertical ? clock.get_first_child().get_preferred_height(this._bar.width - 2 * clock._minHPadding) : [];
         clock.set_height(vertical ? Math.min(need, this._bar.height / 4) : -1);
         text.ellipsize = vertical && need <= this._bar.height / 4 ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
-        this._centreIndicators(vertical);
+        (vertical || wasVertical) && this._centreIndicators(vertical);   // (a horizontal bar that never was vertical leaves them alone)
         // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
         for (const a of [box, this._dash._showAppsIcon])
             a.set({x_expand: vertical, y_expand: !vertical});
@@ -538,9 +539,12 @@ export default class OneBar extends Extension {
     // Packed to its natural width and centred: filling the button's width would leave each icon at the start of its box
     // (quick settings' icons, and an AppIndicator's box). The clock and Activities lay themselves out.
     _centreIndicators(vertical) {
-        const {statusArea} = Main.panel;
-        Object.values(statusArea).filter(a => a && a !== statusArea.dateMenu && a !== statusArea.activities)
-            .forEach(a => a.get_first_child() && (a.get_first_child().x_align = vertical ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL));
+        const {statusArea: areas} = Main.panel, {CENTER, FILL} = Clutter.ActorAlign, [from, to] = vertical ? [FILL, CENTER] : [CENTER, FILL];
+        for (const a of Object.values(areas)) {
+            const content = a !== areas.dateMenu && a !== areas.activities && a?.get_first_child();
+            if (content?.x_align === from)   // (only the stock alignment is changed: an indicator's own START or END stays)
+                content.set({x_align: to});
+        }
     }
 
     // Open popup menus of the panel indicators away from the bar.
