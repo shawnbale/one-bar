@@ -43,7 +43,8 @@ run_one() {   # run_one file
   [ "$n" = login ] && { BACKEND=keyfile; [ -e /usr/share/gnome-shell/modes/ubuntu.json ] && MODE=--mode=ubuntu; }
   # GNOME 51 with several shells at once sometimes never finishes its startup animation (no startup-complete, so the
   # script never runs): a shell whose script has not started after 90 s is stopped and the file started again, twice at most
-  # (its log kept as log.tryN). Not login.test.js: One Bar is enabled during that startup, so a stall there could be ours.
+  # (its log kept as log.tryN). login.test.js only once: One Bar is enabled during that startup, so a stall there could be
+  # ours, and one of ours would come back on the second try (two stalls in a row fail the run).
   for try in 1 2 3; do
     R=$(mktemp -d -p "$RTBASE" obrt.XXXXXX); chmod 700 "$R"; echo "$R" >>"$T/runtime-dirs"
     [ "$n" = login ] && { rm -rf "$T/cfg"; mkdir -p "$T/cfg/glib-2.0/settings"; cp "$ROOT/tests/login.keyfile" "$T/cfg/glib-2.0/settings/keyfile"; }
@@ -54,7 +55,7 @@ run_one() {   # run_one file
     pid=$!
     for _ in $(seq 90); do { grep -qs 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; } && break; sleep 1; done
     # (The last try is waited for whatever it does.)
-    if [ $try = 3 ] || [ "$n" = login ] || grep -qs 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; then wait $pid; break; fi
+    if [ $try = 3 ] || { [ "$n" = login ] && [ $try = 2 ]; } || grep -qs 'HARNESS started' "$T/log" || ! kill -0 $pid 2>/dev/null; then wait $pid; break; fi
     echo "try $try: GNOME Shell's startup stalled (the script did not start in 90 s); restarted" >>"$T/stalls"
     # $pid is `timeout`, its child dbus-run-session, whose child is the gnome-shell started just above (only our own tree can match).
     # If pgrep finds no gnome-shell, nothing is killed and the wait below lasts until the timeout.

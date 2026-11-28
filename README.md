@@ -97,7 +97,8 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   window) ends it; `run`, `update` and `desktop` refuse to start while any VM's desktop is open. SSH in with `tests/vm.sh ssh`.
 - GNOME 51's headless startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell
   after 90 s without a started script and restarts the file (at most twice; the stalled log is kept as `log.tryN`), and says
-  so. `login.test.js` is never restarted: One Bar is enabled during that startup, so a stall there fails the run.
+  so. `login.test.js` is restarted only once: One Bar is enabled during that startup, so a stall caused by it
+  would come back, and two stalls in a row fail the run.
 
 ## License
 GNU General Public License v3.0; see `LICENSE`.
