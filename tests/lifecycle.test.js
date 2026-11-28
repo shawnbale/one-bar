@@ -132,12 +132,10 @@ export const run = harness(async () => {
         await disable();
         closeMenu(panel().statusArea.quickSettings.menu);
         await sleep(200);
-        // A menu still open (fading out) when the stock panel is back can be allocated once more with the source extents of its
-        // last open, still at the old edge: the stock BoxPointer then flips its _arrowSide to BOTTOM (Debian 51.0, Arch 51.1: it
-        // takes a frame between disable()'s updateArrowSide(TOP) and the menu closing; on the others the menu is gone first). That
-        // leftover of a closed menu is stock behaviour and recomputed at the next open, so the snapshot is compared after one
-        // more open and close. A disable() that left the user's side (_userArrowSide) at BOTTOM would still show: the reopened menu
-        // would open with its arrow at the bottom.
+        // A menu still fading out when the stock panel is back can be allocated once more at the old edge, and the stock BoxPointer
+        // then flips its _arrowSide to BOTTOM (seen on Debian 51.0 and Arch 51.1). That leftover of a closed menu is stock behaviour,
+        // recomputed at the next open, so the snapshot is compared after one more open and close. A disable() that left the user's
+        // side (_userArrowSide) at BOTTOM would still show: the reopened menu would open with its arrow at the bottom.
         showMenu(panel().statusArea.quickSettings.menu);
         await sleep(300);
         eq(panel().statusArea.quickSettings.menu._boxPointer._userArrowSide, 0, 'the stock side (TOP) is the menu\'s own');

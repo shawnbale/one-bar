@@ -23,12 +23,15 @@
 // Private GNOME Shell internals touched (these may break on other Shell versions):
 //   Main.panel._leftBox / _centerBox / _rightBox;
 //   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry's root and proxy to our bar);
-//   statusArea.dateMenu._clock (its WallClock: the clock text, shown without the 12-hour figure-space pad in a vertical bar);
+//   statusArea.dateMenu._clock (its WallClock: the stock clock text, put back when the bar turns horizontal; in a vertical bar the
+//     label shows it without the 12-hour figure-space pad);
 //   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, at most a
 //     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
 //   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
-//   every statusArea button's first child (x_align: centred in a vertical bar, so each indicator's glyph is; the clock's and
-//     Activities' are left alone);
+//   every statusArea button's first child (x_align: FILL, the stock value, becomes CENTER in a vertical bar so each indicator's
+//     glyph is centred, and goes back; any other value, and the clock's and Activities' children, are left alone);
+//   Main.panel's 'overview' style pseudo-class (read once at enable(): the bar then follows the overview's showing/hiding
+//     itself, as the stock panel does, and the theme's #panel.overview look applies to it);
 //   statusArea.quickSettings._indicators (orientation; our power icon is added to it, and it is reordered so
 //     the power glyph ends the group) / ._system (the stock system indicator: with a battery it goes before ._brightness
 //     and our icon, shown only then, ends the group; without one it shows the power glyph itself and ends the group)
@@ -182,9 +185,10 @@ export default class OneBar extends Extension {
             this._on(ctx, 'changed', () => this._apply());
             this._boxes.forEach(b => this._on(b, 'child-added', () => (this._setPopupSides(this._side), this._vertical && this._centreIndicators(true))));
             // The stock panel's 'overview' look (transparent in the overview): the bar is #panel too, so the theme does the rest.
+            // (Its own _on: the Show Apps 'hiding' handler above is another concern.)
             this._on(Main.overview, 'showing', () => this._bar.add_style_pseudo_class('overview'),
                 'hiding', () => this._bar.remove_style_pseudo_class('overview'));
-            panel.has_style_pseudo_class('overview') && this._bar.add_style_pseudo_class('overview');
+            panel.has_style_pseudo_class('overview') && this._bar.add_style_pseudo_class('overview');   // (no undo: the bar is destroyed with its class)
             // Icons must fit the dash's real length, not the whole monitor.
             // (vertical bar: the dash then runs along y.)
             this._on(this._dash._box, 'child-added', () => this._sizeSeparator());   // the stock dash creates it icon-tall
@@ -251,8 +255,9 @@ export default class OneBar extends Extension {
                 syncPowerIcon()));   // after hookSystem(): once per arrival; keeps the power glyph last
 
             // The undos go first: _apply() may throw halfway, after it created the tray. One undo per step, so one that
-            // throws does not skip the others; popped last first: _endDrag, tray, bubble, orientation, popup sides, and
-            // the stock clock's ellipsize and wrap mode (_setOrientation(false) leaves a horizontal clock ellipsized).
+            // throws does not skip the others; popped last first: _endDrag, tray, bubble, orientation (_setOrientation(false) also
+            // puts back the stock clock text and indicator alignments), popup sides, and the stock clock's ellipsize and wrap
+            // mode (_setOrientation(false) leaves a horizontal clock ellipsized).
             // (destroy() returns undefined, so the slot is cleared.)
             const clockText = panel.statusArea.dateMenu._clockDisplay.clutter_text;
             const [ellipsize, wrapMode] = [clockText.ellipsize, clockText.line_wrap_mode];
@@ -503,15 +508,16 @@ export default class OneBar extends Extension {
             a && (a.orientation = o);   // another extension may have destroyed or emptied Activities
         this._bar.style_class = vertical ? 'one-bar-vertical' : '';
         const wasVertical = this._vertical;
-        this._vertical = vertical;
+        this._vertical = vertical;   // what is applied now (_edgeDir[0] is what the position setting asks for; _apply() brings them together)
         this._alignBattery();
         // The theme sizes its panel and icons in em: a font size of thickness/PANEL_EM scales them all.
         this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;`;
         // The stock 12-hour clock pads a one-digit hour with a figure space (a digit wide, invisible): a wrapped line would
-        // start with it and look off-centre. A vertical bar shows the clock's text without it, otherwise the stock text (the
-        // stock binding's next tick comes back through notify::text).
-        // (Derived from the label's own text: another extension's text is only stripped (which converges, so no ping-pong with one
-        // that re-sets its text on notify::text), and the stock text is put back only if the label still holds it, stripped.)
+        // start with it and look off-centre. A vertical bar shows the clock's text without it, a horizontal one the stock text.
+        // The stock binding rewrites the padded text on every tick and format change; that fires notify::text, whose handler
+        // (enable()) calls this again and strips it again. Derived from the label's own text: another extension's text is only
+        // stripped (which converges, so no ping-pong with one that re-sets its text on notify::text), and the stock text is put
+        // back only if the label still holds it, stripped. No write when equal: it would only re-enter that handler.
         const label = clock._clockDisplay, stock = clock._clock?.clock, bare = stock?.replaceAll('\u2007', '');
         const shown = vertical ? label.text.replaceAll('\u2007', '') : label.text === bare ? stock : label.text;
         if (label.text !== shown)
@@ -536,8 +542,9 @@ export default class OneBar extends Extension {
         container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
     }
 
-    // Packed to its natural width and centred: filling the button's width would leave each icon at the start of its box
-    // (quick settings' icons, and an AppIndicator's box). The clock and Activities lay themselves out.
+    // A vertical bar centres each indicator's content (an icon box packed to its natural width: filling the button's width would
+    // leave each icon at the start of its box: quick settings' icons, an AppIndicator's box); `false` puts the stock FILL back.
+    // The clock and Activities lay themselves out.
     _centreIndicators(vertical) {
         const {statusArea: areas} = Main.panel, {CENTER, FILL} = Clutter.ActorAlign, [from, to] = vertical ? [FILL, CENTER] : [CENTER, FILL];
         for (const a of Object.values(areas)) {

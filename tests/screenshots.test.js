@@ -145,7 +145,7 @@ export const run = harness(async () => {
             }
     });
 
-    // ---- The three refinements as they look (refine-*: compared across platforms by tests/ shots-refine scripts).
+    // ---- The three refinements as they look (the refine-* shots).
     await test('screenshots: refine-clock: a one-digit 12-hour time in a vertical clock, left and right at 32, 48 and 64, centred on its ink', async () => {
         const dm = Main.panel.statusArea.dateMenu, real = dm._clock, label = dm._clockDisplay;
         defer(() => ((dm._clock = real), (label.text = real.clock)));

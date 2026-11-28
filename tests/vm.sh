@@ -1,9 +1,10 @@
 #!/bin/bash
-# The GNOME 51 test VMs (KVM/QEMU): [ONEBAR_VM=<vm>] tests/vm.sh create|start|stop|reset|sync|ssh|run|desktop
+# The GNOME 51 test VMs (KVM/QEMU): [ONEBAR_VM=<vm>] tests/vm.sh create|start|stop|reset|update|sync|ssh|run|desktop
 #   fedora (default): Fedora 45 (stock GNOME 51, Adwaita); ubuntu: Ubuntu 26.10 (Ubuntu's GNOME 51, Yaru, Ubuntu Dock);
-#   debian: Debian 14 "forky" (testing); opensuse: openSUSE Tumbleweed; arch: Arch Linux. ONEBAR_VM=all: run or stop each in turn.
+#   debian: Debian 14 "forky" (testing); opensuse: openSUSE Tumbleweed; arch: Arch Linux. ONEBAR_VM=all: run, stop or update each in turn.
 #   create: first-time setup from the verified cloud image in $DIR/dl (see README): overlay disk, SSH key,
-#           cloud-init NoCloud seed (served once on 127.0.0.1), GNOME packages, then the clean snapshot 'ready'.
+#           cloud-init NoCloud seed (served once on 127.0.0.1), GNOME packages, cloud-init disabled afterwards (its datasource
+#           timeouts would hold sshd back), then the clean snapshot 'ready'. Takes the host lock like run and update.
 #   start / stop: boot headless / shut down cleanly.   reset: (stopped) back to the 'ready' snapshot.
 #   update ['command']: run a command (default: the distro's upgrade) on the clean snapshot, reboot, and make the result the new 'ready' snapshot.
 #   sync: copy the working tree (without .git) into the VM.   ssh [cmd]: a shell or command in the VM.
@@ -15,10 +16,11 @@
 # Everything lives in $ONEBAR_VM_DIR (~/VMs/one-bar-<name>); SSH is forwarded on 127.0.0.1:$ONEBAR_VM_PORT (2251-2255) only.
 # The guest has network access (QEMU user networking) and an Intel HDA sound card, silent except in desktop (host PipeWire).
 set -e
+VMS='fedora ubuntu debian opensuse arch'
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 if [ "${ONEBAR_VM:-}" = all ]; then   # run, stop or update every VM, one after another
     case $1 in run|stop|update) ;; *) echo "ONEBAR_VM=all: run, stop or update only" >&2; exit 2 ;; esac
-    st=0; for v in fedora ubuntu debian opensuse arch; do echo "== $v"; ONEBAR_VM=$v bash "$0" "$@" || st=1; done; exit $st
+    st=0; for v in $VMS; do echo "== $v"; ONEBAR_VM=$v bash "$0" "$@" || st=1; done; exit $st
 fi
 case ${ONEBAR_VM:-fedora} in
 fedora) NAME=one-bar-fedora45 P=2251 IMG=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
@@ -42,7 +44,7 @@ arch) NAME=one-bar-arch P=2255 IMG=Arch-Linux-x86_64-cloudimg-20261115.625457.qc
     INSTALL="$UPGRADE && "'sudo pacman -S --noconfirm --needed gnome gjs gtk4 rsync gnome-shell-extension-appindicator &&
         sudo systemctl enable sshd && sudo systemctl disable systemd-time-wait-sync' ;;   # (cloud-init only started sshd;
     # with no network, time-sync.target never comes, and pacman-init, ordered after it, holds sshd back on every boot)
-*) echo "ONEBAR_VM is fedora, ubuntu, debian, opensuse, arch or all" >&2; exit 2 ;;
+*) echo "ONEBAR_VM is one of: $VMS all" >&2; exit 2 ;;
 esac
 DIR=${ONEBAR_VM_DIR:-$HOME/VMs/$NAME} PORT=${ONEBAR_VM_PORT:-$P}
 BASE=${ONEBAR_VM_IMAGE:-$DIR/dl/$IMG}
@@ -89,7 +91,7 @@ create)
     vm "cloud-init status --wait >/dev/null; $INSTALL && sudo systemctl set-default multi-user.target &&
         sudo touch /etc/cloud/cloud-init.disabled && gnome-shell --version"   # (its datasource timeouts would hold sshd back)
     stop; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
-update)   # update ['command']: on the clean snapshot, run the command (default: the distro's upgrade; network on), reboot, retake the snapshot
+update)   # update ['command']: on the clean snapshot, run the command (default: the distro's upgrade), reboot, retake the snapshot
     lock_idle; trap 'stop || true' EXIT   # (also when the command fails: no VM left running)
     stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; vm "${2:-$UPGRADE}"; stop; start; stop
     qemu-img snapshot -d ready "$DIR/disk.qcow2"; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
@@ -122,5 +124,5 @@ sudo systemctl set-default graphical.target
 EOF
     stop; : >"$DIR/desktop"
     AUDIO=pipewire qemu -vga virtio -display gtk,zoom-to-fit=on -daemonize && wait_ssh && echo "GNOME is starting in the QEMU window (logged in as onebar)" ;;
-*) sed -n '2,16p' "$0"; exit 2 ;;
+*) sed -n '2,/^set -e/{/^set -e/!p}' "$0"; exit 2 ;;   # (the usage is the header comment)
 esac

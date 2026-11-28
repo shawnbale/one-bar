@@ -32,7 +32,7 @@ run_one() {   # run_one file
   mkdir -p "$T/data/gnome-shell/extensions" "$T/data/applications" "$T/shots"
   ln -s "$ROOT" "$T/data/gnome-shell/extensions/one-bar@user.local"
   # 70 dummy apps, sorted after the real ones: the 30- and 60-favourites tests need that many apps (Fedora's GNOME has fewer than
-  # 30, openSUSE Tumbleweed's minimal GNOME 34 in all, too few for the 60-favourites overflow test).
+  # 30, openSUSE Tumbleweed's minimal GNOME has 34 in all, too few for the 60-favourites overflow test).
   for i in $(seq -w 70); do printf '[Desktop Entry]\nType=Application\nName=Test %s\nExec=true\nIcon=application-x-executable\n' "$i" \
     >"$T/data/applications/zz-onebar-test-$i.desktop"; done
   # login.test.js starts like a real Ubuntu login: --mode=ubuntu (Yaru, Ubuntu Dock enabled by the mode) with One Bar

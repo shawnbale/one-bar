@@ -64,13 +64,15 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   small machine); `ONEBAR_TIMEOUT` is the per-file limit in seconds (420). A run fails on any FAIL, crash or timeout,
   and on any gnome-shell error not on the short list of known Shell noise in `run.sh`; an error whose innermost stack
   frame is in `extension.js` or `widgets.js` always fails it. `tests/run.sh --self-test` checks that log filter alone.
+  If the GNOME major of the Shell under test is not in `metadata.json`'s `shell-version` (a rolling VM reaching 52), `run.sh`
+  prints a note first: the extension will not load there.
 - `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with One Bar already enabled (`login.keyfile`), like a real login;
   `multimon.test.js` adds a second monitor; `tests/run.sh screenshots` also writes screenshots of every layout.
   Tests that need something the machine lacks print `SKIP` with the reason: without the Yaru icon theme (Fedora) the Yaru battery-glyph
   test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`. On a host with the ubuntu
   session mode such a skip is a FAIL instead, so a skip there cannot hide a regression.
 - GNOME 51 is tested with the same suite in five headless VMs (KVM/QEMU, no libvirt), driven by `tests/vm.sh` and chosen
-  with `ONEBAR_VM` (each in `~/VMs/one-bar-<name>/`, SSH on 127.0.0.1 only):
+  with `ONEBAR_VM` (each in `~/VMs/one-bar-<name>/`, SSH on 127.0.0.1 only; the GNOME versions are as of setup, `update` moves them):
 
   | `ONEBAR_VM` | Distro | GNOME | Port | Image (in the VM directory's `dl/`) and how it was verified |
   |---|---|---|---|---|
@@ -83,15 +85,16 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which One Bar does not support. `tests/vm.sh create` sets a VM up once
   (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
   that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once; logs and screenshots come back to
-  `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run` runs them all in turn. `tests/vm.sh update ['command']` upgrades a VM's packages (or runs the command) on its clean snapshot, with the network on, and makes the result the new snapshot; `ONEBAR_VM=all` takes `update` and `stop` too. Only one VM runs at a time on the
-  host (a lock in `~/VMs`; each takes 6 GB). `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync`
+  `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run|stop|update` does that for every VM in turn.
+  `tests/vm.sh update ['command']` upgrades a VM's packages (or runs the command) on its clean snapshot and makes the result the
+  new snapshot. Only one VM runs at a time on the host (a lock in `~/VMs`; each takes 6 GB). `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync`
   and `ssh` are there too; `tests/vm.sh` alone prints the usage). Each VM has network access (QEMU user
-  networking; the user chose this over the earlier `restrict=on`) and an Intel HDA sound card: silent in test runs, played
+  networking) and an Intel HDA sound card: silent in test runs, played
   through the host's PipeWire in `desktop`.
 - To try One Bar by hand on GNOME 51: `ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs
   this tree's One Bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
   `onebar` in automatically (the account has no password; the lock screen is off). `tests/vm.sh stop` (or closing the
-  window) ends it; `run` refuses to reset a VM whose desktop is open. SSH in with `tests/vm.sh ssh`.
+  window) ends it; `run`, `update` and `desktop` refuse to start while any VM's desktop is open. SSH in with `tests/vm.sh ssh`.
 - GNOME 51's headless startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell
   after 90 s without a started script and restarts the file (at most twice; the stalled log is kept as `log.tryN`), and says
   so. `login.test.js` is never restarted: One Bar is enabled during that startup, so a stall there fails the run.
