@@ -83,6 +83,28 @@ export const run = harness(async () => {
             eq(label.text, dm._clock.clock, `${pos}: disable leaves the stock text`);
         }
     });
+    await test('scale: another extension\'s clock text is kept (never overwritten, no ping-pong on notify::text), also without a WallClock', async () => {
+        const dm = Main.panel.statusArea.dateMenu, label = dm._clockDisplay, real = dm._clock;
+        defer(() => ((dm._clock = real), (label.text = real.clock)));
+        await fresh({position: 'bottom'});
+        label.text = 'CUSTOM';
+        settings().set_int('thickness', 56);   // an unrelated _apply()
+        await sleep(400);
+        eq(label.text, 'CUSTOM', 'horizontal: kept after an _apply()');
+        let n = 0;
+        const id = label.connect('notify::text', () => ++n < 200 && label.text !== 'CUSTOM' && (label.text = 'CUSTOM'));   // (capped: a loop must not hang the test)
+        defer(() => label.disconnect(id));
+        settings().set_string('position', 'left');
+        await sleep(500);
+        ok(n < 20, `no ping-pong (${n} notify::text)`);
+        eq(label.text, 'CUSTOM', 'vertical: kept');
+        dm._clock = null;   // another extension removed it: a position change must not throw halfway
+        settings().set_string('position', 'right');
+        await sleep(300);
+        eq(inst()._vertical, true, 'the orientation change went through');
+        await disable();
+        eq(label.text, 'CUSTOM', 'disable: kept');
+    });
     await test('scale: indicators swept into the overflow tray and back stay centred in a vertical bar and stock (FILL) in a horizontal one', async () => {
         const fake = addFake(), {CENTER, FILL} = Clutter.ActorAlign;
         for (const [pos, want] of [['left', CENTER], ['right', CENTER], ['bottom', FILL], ['left', CENTER]]) {

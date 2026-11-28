@@ -100,7 +100,7 @@ export default class OneBar extends Extension {
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
         this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
             this._liveThickness = this._monitor = null;
-        this._edgeDir = [0, 0], this._thicknessPx = 0;   // no edge until _apply() finds a monitor
+        this._edgeDir = [0, 0], this._thicknessPx = 0, this._vertical = false;   // no edge until _apply() finds a monitor
         try {
             const panel = Main.panel, ctx = St.ThemeContext.get_for_stage(global.stage);
             const settings = this._settings = this.getSettings();
@@ -256,6 +256,8 @@ export default class OneBar extends Extension {
             // (destroy() returns undefined, so the slot is cleared.)
             const clockText = panel.statusArea.dateMenu._clockDisplay.clutter_text;
             const [ellipsize, wrapMode] = [clockText.ellipsize, clockText.line_wrap_mode];
+            // (No closing of the open panel menu before the popup sides are reset: a menu still fading out can be allocated once more
+            // at the old edge and keep a flipped _arrowSide, but that is on a closed menu and its next open() recomputes it.)
             this._undo.push(() => clockText.set({ellipsize, line_wrap_mode: wrapMode}), () => this._setPopupSides(St.Side.TOP), () => this._setOrientation(false),
                 () => (this._bubble = this._bubble?.destroy()), () => (this._tray = this._tray?.destroy()), () => this._endDrag());
             this._apply();
@@ -507,7 +509,10 @@ export default class OneBar extends Extension {
         // The stock 12-hour clock pads a one-digit hour with a figure space (a digit wide, invisible): a wrapped line would
         // start with it and look off-centre. A vertical bar shows the clock's text without it, otherwise the stock text (the
         // stock binding's next tick comes back through notify::text).
-        const label = clock._clockDisplay, stock = clock._clock.clock, shown = vertical ? stock.replaceAll('\u2007', '') : stock;
+        // (Derived from the label's own text: another extension's text is only stripped (which converges, so no ping-pong with one
+        // that re-sets its text on notify::text), and the stock text is put back only if the label still holds it, stripped.)
+        const label = clock._clockDisplay, stock = clock._clock?.clock, bare = stock?.replaceAll('\u2007', '');
+        const shown = vertical ? label.text.replaceAll('\u2007', '') : label.text === bare ? stock : label.text;
         if (label.text !== shown)
             label.text = shown;
         // Wrapped at words, and inside a word too long for the bar's width (no single line spills out sideways).
