@@ -115,7 +115,7 @@ export default class OneBar extends Extension {
             this._do(() => (this._dash = new Dash()), () => {
                 // Mid-drag, a destroyed Dash would keep its DND drag monitor (it no longer hears the overview's item-drag-end).
                 this._dash?._endItemDrag();   // (?.: null when new Dash() threw)
-                ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash?.[k] > 0 && GLib.source_remove(this._dash[k]));
+                ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash?.[k] > 0 && GLib.Source.remove(this._dash[k]));
                 this._dash?.destroy();
             });
             // (Too many icons must not paint over the clock. 51's Dash is reactive, so overview clicks don't fall through: here it would cover the bar's empty space.)

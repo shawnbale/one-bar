@@ -8,6 +8,19 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, settings, inst, setPref, interfaceSettings, look, addIndicator, addIndicators,
     timeInk, showClockText, disable, enable} from './lib.js';
 
+// The stock text is written back by One Bar (the faked WallClock is not bound to the label): `step` makes it do that, and `stage`
+// puts the stripped text up again. A real minute tick writes the real clock's text over it, so a miss is staged and tried again
+// (at most 3 times, each step really run); the final text is asserted.
+async function stockBack(label, fake, step, stage, what) {
+    for (let n = 0; n < 3; n++) {
+        await step();
+        if (label.text === fake || n === 2)
+            break;
+        await stage();
+    }
+    eq(label.text, fake, what);
+}
+
 export const run = harness(async () => {
     await test('scale: a one-digit 12-hour time in a vertical clock is centred on its own digits (no figure-space pad)', async () => {
         const dm = Main.panel.statusArea.dateMenu, real = dm._clock, label = dm._clockDisplay;
@@ -18,13 +31,11 @@ export const run = harness(async () => {
             await showClockText(label, dm._clock.clock, 'Nov 27\u20027:05 PM');   // (the stock binding's next tick)
             const [x, w] = timeInk(label, '7:05');
             near(x + w / 2, label.clutter_text.width / 2, 1.5, `${pos}: the time line is centred on its ink`);
-            settings().set_string('position', 'bottom');
-            await sleep(300);
-            eq(label.text, dm._clock.clock, `${pos}: a horizontal bar shows the stock text again`);
-            settings().set_string('position', pos);
-            await sleep(300);
-            await disable();
-            eq(label.text, dm._clock.clock, `${pos}: disable restores the stock text`);
+            const stage = async () => (await fresh({position: pos}), await showClockText(label, dm._clock.clock, 'Nov 27\u20027:05 PM'));
+            await stockBack(label, dm._clock.clock, async () => (settings().set_string('position', 'bottom'), await sleep(300)),
+                stage, `${pos}: a horizontal bar shows the stock text again`);
+            await stage();
+            await stockBack(label, dm._clock.clock, disable, stage, `${pos}: disable restores the stock text`);
         }
     });
     await test('scale: the real WallClock in 12-hour format: a vertical bar never shows the figure-space pad, also after a stock tick, and the stock text comes back', async () => {

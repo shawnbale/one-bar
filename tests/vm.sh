@@ -31,12 +31,12 @@ ubuntu) NAME=one-bar-ubuntu2610 P=2252 IMG=stonking-server-cloudimg-amd64.img   
 debian) NAME=one-bar-debian14 P=2253 IMG=debian-14-generic-amd64-daily.qcow2
     UPGRADE='export DEBIAN_FRONTEND=noninteractive; sudo -E apt-get -q update && sudo -E apt-get -y -q full-upgrade'
     INSTALL="$UPGRADE && "'sudo -E apt-get -y -q install gnome-core gir1.2-gtk-4.0 libglib2.0-bin dbus-daemon rsync gnome-shell-extension-appindicator linux-image-amd64 &&
-        sudo -E apt-get -y -q purge 'linux-image-*-cloud-amd64' linux-image-cloud-amd64' ;;   # (the cloud kernel has no sound drivers)
+        sudo -E apt-get -y -q purge "linux-image-*-cloud-amd64" linux-image-cloud-amd64' ;;   # (the cloud kernel has no sound drivers)
 opensuse) NAME=one-bar-tumbleweed P=2254 IMG=openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2
     UPGRADE='sudo zypper -n -q dup'
-    INSTALL="$UPGRADE && "'sudo zypper -n -q install -t pattern gnome_basic &&   # (no AppIndicator extension in Oss)
+    INSTALL="$UPGRADE && "'sudo zypper -n -q install -t pattern gnome_basic &&
         sudo zypper -n -q install gjs typelib-1_0-Gtk-4_0 glib2-tools dbus-1-daemon rsync gnome-text-editor nautilus &&
-        sudo zypper -n -q install --force-resolution kernel-default' ;;   # (kernel-default-base has no sound drivers)
+        sudo zypper -n -q install --force-resolution kernel-default' ;;   # (kernel-default-base has no sound drivers; no AppIndicator extension in Oss)
 arch) NAME=one-bar-arch P=2255 IMG=Arch-Linux-x86_64-cloudimg-20261115.625457.qcow2
     UPGRADE='sudo pacman -Syu --noconfirm'
     INSTALL="$UPGRADE && "'sudo pacman -S --noconfirm --needed gnome gjs gtk4 rsync gnome-shell-extension-appindicator &&
@@ -69,7 +69,7 @@ stop() {
     echo "VM did not shut down" >&2; exit 1
 }
 lock() { exec 9>"$(dirname "$DIR")/.one-bar-vm.lock"; flock 9; }   # host-wide: one VM at a time
-desktop_open() { for d in "$(dirname "$DIR")"/one-bar-*; do [ -e "$d/desktop" ] && kill -0 "$(cat "$d/qemu.pid")" 2>/dev/null && return; done; false; }
+desktop_open() { for d in "$(dirname "$DIR")"/one-bar-*; do [ -e "$d/desktop" ] && [ -f "$d/qemu.pid" ] && kill -0 "$(<"$d/qemu.pid")" 2>/dev/null && return; done; false; }
 lock_idle() { lock; ! desktop_open || { echo "a VM desktop window is open: stop it first" >&2; exit 1; }; }
 sync_tree() { rsync -a --delete --exclude .git -e "ssh ${SSHOPT[*]}" "$ROOT/" onebar@127.0.0.1:one-bar/; }
 
@@ -83,7 +83,7 @@ create)
     printf 'instance-id: %s\nlocal-hostname: %s\n' "$NAME" "$NAME" >"$DIR/seed/meta-data"
     printf '#cloud-config\nusers:\n  - name: onebar\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    lock_passwd: true\n    ssh_authorized_keys: [%s]\nssh_pwauth: false\n' \
         "$(cat "$DIR/id_ed25519.pub")" >"$DIR/seed/user-data"
-    python3 -I -m http.server 8251 --bind 127.0.0.1 --directory "$DIR/seed" >/dev/null 2>&1 & HTTP=$!
+    python3 -I -m http.server 8251 --bind 127.0.0.1 --directory "$DIR/seed" >/dev/null 2>&1 9>&- & HTTP=$!
     trap 'kill $HTTP 2>/dev/null; stop || true' EXIT   # also when create fails: no seed server, no VM left running
     start -smbios 'type=1,serial=ds=nocloud;s=http://10.0.2.2:8251/'; kill $HTTP
     vm "cloud-init status --wait >/dev/null; $INSTALL && sudo systemctl set-default multi-user.target &&
@@ -115,8 +115,8 @@ glib-compile-schemas "$ext/schemas"
 dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"['one-bar@user.local']\" &&
     gsettings set org.gnome.shell disabled-extensions \"['ubuntu-dock@ubuntu.com']\" &&
     gsettings set org.gnome.desktop.screensaver lock-enabled false && gsettings set org.gnome.desktop.session idle-delay 0"
-conf=$(ls /etc/gdm3/custom.conf /etc/gdm3/daemon.conf /etc/gdm/custom.conf 2>/dev/null | head -1)   # (Debian: daemon.conf)
-printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=onebar\n' | sudo tee "${conf:-/etc/gdm/custom.conf}" >/dev/null
+for conf in /etc/gdm3/custom.conf /etc/gdm3/daemon.conf /etc/gdm/custom.conf; do [ -e "$conf" ] && break; done   # (Debian: daemon.conf)
+printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=onebar\n' | sudo tee "$conf" >/dev/null
 sudo systemctl enable gdm 2>/dev/null || true   # (Arch installs it disabled)
 sudo systemctl set-default graphical.target
 EOF

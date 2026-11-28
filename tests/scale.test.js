@@ -317,16 +317,16 @@ export const run = harness(async () => {
                 await fresh({position: pos, thickness: t});
                 await sleep(400);
                 await settled(() => {
-                check(`${pos}/${t}`);
-                if (ct.get_layout().is_ellipsized())
-                    bad.push(`${pos}/${t}: '${disp.text}' is ellipsized`);
-                const need = clock.get_first_child().get_preferred_height(clock.width - 2 * clock._minHPadding)[1];
-                if ((pos === 'left' || pos === 'right') && clock.height + 0.5 < need)
-                    bad.push(`${pos}/${t}: clock clipped (${Math.round(clock.height)} < ${Math.round(need)})`);
-                // ... and no wider than the bar (with seconds the time alone is wider: it breaks inside the word).
-                const textW = ct.get_layout().get_pixel_extents()[1].width;
-                if ((pos === 'left' || pos === 'right') && textW > rect(inst()._bar)[2] + 0.5)
-                    bad.push(`${pos}/${t}: '${disp.text}' is ${textW} px wide in the bar`);
+                    check(`${pos}/${t}`);
+                    if (ct.get_layout().is_ellipsized())
+                        bad.push(`${pos}/${t}: '${disp.text}' is ellipsized`);
+                    const need = clock.get_first_child().get_preferred_height(clock.width - 2 * clock._minHPadding)[1];
+                    if ((pos === 'left' || pos === 'right') && clock.height + 0.5 < need)
+                        bad.push(`${pos}/${t}: clock clipped (${Math.round(clock.height)} < ${Math.round(need)})`);
+                    // ... and no wider than the bar (with seconds the time alone is wider: it breaks inside the word).
+                    const textW = ct.get_layout().get_pixel_extents()[1].width;
+                    if ((pos === 'left' || pos === 'right') && textW > rect(inst()._bar)[2] + 0.5)
+                        bad.push(`${pos}/${t}: '${disp.text}' is ${textW} px wide in the bar`);
                 });
             }
         }
