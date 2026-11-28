@@ -15,20 +15,30 @@
 // never spills onto a neighbour.
 // A thickness drag (bar edge or Icon size slider) moves the bar live and writes dconf once, at its end
 // (the slider's arrow keys and scroll steps write once per step). An edge drag covers the stage below the modal
-// dialogs (a dialog that opens mid-drag stays clickable); the resize cursor is set on the bar, never on the stage.
+// dialogs (a dialog that opens mid-drag stays clickable, and its grab ends the drag, as a menu's does); the resize
+// cursor is set on the bar, never on the stage.
 //
-// Layout: [Activities][Show Apps][app icons] ... [clock][tray arrow][quick settings, with an added power icon].
+// Layout: [Activities][Show Apps][app icons] ... [clock][tray arrow][quick settings, ending in the power glyph].
 //
 // Private GNOME Shell internals touched (these may break on other Shell versions):
 //   Main.panel._leftBox / _centerBox / _rightBox;
-//   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry to our bar);
+//   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry's root and proxy to our bar);
+//   statusArea.dateMenu._clock (its WallClock: the stock clock text, put back when the bar turns horizontal; in a vertical bar the
+//     label shows it without the 12-hour figure-space pad);
 //   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, at most a
 //     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
 //   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
-//   statusArea.quickSettings._indicators (orientation, x_align; the power icon is added to it) / ._system._systemItem.powerToggle
-//     and ._system._indicator (translation_x: Yaru's charging battery glyph is drawn off-centre)
-//     (the power icon follows its visibility) / ._camera / ._volumeInput / ._location / ._remoteAccess (privacy
-//     indicators that block auto-hide; only these are watched) / ._brightness (the battery goes before it);
+//   every statusArea button's first child (x_align: FILL, the stock value, becomes CENTER in a vertical bar so each indicator's
+//     glyph is centred, and goes back; any other value, and the clock's and Activities' children, are left alone; the child we
+//     centred carries a JS property `_oneBarCentred`, so an own CENTER stays);
+//   Main.panel's 'overview' style pseudo-class (read once at enable(): the bar then follows the overview's showing/hiding
+//     itself, as the stock panel does, and the theme's #panel.overview look applies to it);
+//   statusArea.quickSettings._indicators (orientation; our power icon is added to it, and it is reordered so
+//     the power glyph ends the group) / ._system (the stock system indicator: with a battery it goes before ._brightness
+//     and our icon, shown only then, ends the group; without one it shows the power glyph itself and ends the group)
+//     / ._system._systemItem.powerToggle (the battery toggle: our icon follows its visibility) / ._system._indicator
+//     (translation_x: Yaru's charging battery glyph is drawn off-centre) / ._camera / ._volumeInput / ._location /
+//     ._remoteAccess (privacy indicators that block auto-hide; only these are watched);
 //   <indicator>.menu._boxPointer and Main.panel.menuManager.activeMenu (popup arrow side, open menus);
 //   Main.layoutManager.hotCorners (barrier size, which the stock code takes from the emptied panelBox);
 //   Main.overview.dash (we only hide it, again after any extension state change since Ubuntu Dock's disable()
@@ -45,7 +55,10 @@
 //     DashItemContainer.showLabel), all acting on our dash only. DashIcon inherits popupMenu from AppIcon:
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
+//   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
 //   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
+// Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
+// longer uses them itself, so they are the likeliest GNOME 52 break; they still work on 50 and 51.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -91,7 +104,7 @@ export default class OneBar extends Extension {
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
         this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
             this._liveThickness = this._monitor = null;
-        this._edgeDir = [0, 0], this._thicknessPx = 0;   // no edge until _apply() finds a monitor
+        this._edgeDir = [0, 0], this._thicknessPx = 0, this._vertical = false, this._clockWrites = this._clockSince = 0;   // no edge until _apply() finds a monitor
         try {
             const panel = Main.panel, ctx = St.ThemeContext.get_for_stage(global.stage);
             const settings = this._settings = this.getSettings();
@@ -105,16 +118,17 @@ export default class OneBar extends Extension {
             // It is destroyed here too, so a failed enable() (the dash not yet in the bar) leaves no orphan.
             this._do(() => (this._dash = new Dash()), () => {
                 // Mid-drag, a destroyed Dash would keep its DND drag monitor (it no longer hears the overview's item-drag-end).
-                this._dash._endItemDrag();
-                ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash[k] > 0 && GLib.source_remove(this._dash[k]));
-                this._dash.destroy();
+                this._dash?._endItemDrag();   // (?.: null when new Dash() threw)
+                ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash?.[k] > 0 && GLib.Source.remove(this._dash[k]));
+                this._dash?.destroy();
             });
-            this._dash.set({x_expand: true, y_expand: true, clip_to_allocation: true});   // too many icons must not paint over the clock
+            // (Too many icons must not paint over the clock. 51's Dash is reactive, so overview clicks don't fall through: here it would cover the bar's empty space.)
+            this._dash.set({x_expand: true, y_expand: true, clip_to_allocation: true, reactive: false});
             // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would never leave it.
             this._do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
                 () => global.focus_manager.remove_group(this._bar));
             this._do(() => Main.layoutManager.panelBox.remove_child(panel), () => {
-                Main.layoutManager.panelBox.insert_child_at_index(panel, 0);
+                reparent(panel, Main.layoutManager.panelBox, 0);   // (also when the removal never ran)
                 // After a failed enable() panelBox is not reallocated (same frame), so the stock code would not resize the corners.
                 Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(Main.layoutManager.panelBox.height));
             });
@@ -132,7 +146,8 @@ export default class OneBar extends Extension {
             this._on(Main.extensionManager, 'extension-state-changed', hideDash);
             // Ctrl+Alt+Tab "Top Bar" should focus our bar, not the off-stage panel.
             const tabItem = Main.ctrlAltTabManager._items.find(i => i.root === panel) ?? {};
-            this._do(() => (tabItem.root = this._bar), () => (tabItem.root = panel));
+            // (popup() lists only items whose proxy is mapped, so the proxy follows too.)
+            this._do(() => (tabItem.root = tabItem.proxy = this._bar), () => (tabItem.root = tabItem.proxy = panel));
 
             // Stock app icon menus, but opening away from the bar; labels beside the bar; icons sized to the thickness.
             // popupMenu is inherited from AppIcon; inject.clear() restores it as DashIcon's own property, which would
@@ -160,23 +175,30 @@ export default class OneBar extends Extension {
                 : Main.overview.visible ? (Main.overview.dash.showAppsButton.checked = true) : Main.overview.showApps());
             this._on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
             this._on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
-            this._on(Main.layoutManager, 'monitors-changed', () => (this._endDrag(), this._menu.close(), this._fillMonitorMenu(), this._apply()));   // a drag's cover has the old stage size; an open menu would stay on the old monitor
+            // A drag's cover has the old stage size; an open menu would stay on the old monitor.
+            this._on(Main.layoutManager, 'monitors-changed',
+                () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
             // (_apply() resizes them too.)
             this._on(Main.layoutManager.panelBox, 'notify::allocation', () => this._sizeCorners());
             this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
             this._on(ctx, 'changed', () => this._apply());
-            this._boxes.forEach(b => this._on(b, 'child-added', () => this._setPopupSides(this._side)));
+            this._boxes.forEach(b => this._on(b, 'child-added', () => (this._setPopupSides(this._side), this._vertical && this._centreIndicators(true))));
+            // The stock panel's 'overview' look (transparent in the overview): the bar is #panel too, so the theme does the rest.
+            // (Its own _on: the Show Apps 'hiding' handler above is another concern.)
+            this._on(Main.overview, 'showing', () => this._bar.add_style_pseudo_class('overview'),
+                'hiding', () => this._bar.remove_style_pseudo_class('overview'));
+            panel.has_style_pseudo_class('overview') && this._bar.add_style_pseudo_class('overview');   // (no undo: the bar is destroyed with its class)
             // Icons must fit the dash's real length, not the whole monitor.
             // (vertical bar: the dash then runs along y.)
             this._on(this._dash._box, 'child-added', () => this._sizeSeparator());   // the stock dash creates it icon-tall
-            this._on(this._dash, 'notify::allocation', () =>
-                this._dash.setMaxSize(this._edgeDir[0] ? this._dash.height : this._dash.width, this._thicknessPx));
+            this._on(this._dash, 'notify::allocation', d =>
+                d.setMaxSize(this._edgeDir[0] ? d.height : d.width, this._thicknessPx));
             // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
             this._on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
             // A wrapped (vertical) clock changes height when its text does (format settings).
-            this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', () => this._edgeDir[0] && this._setOrientation(true));
+            this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', () => this._vertical && this._setOrientation(true));
             this._on(this._bar, 'key-press-event', (_bar, e) => {
                 if (e.get_key_symbol() !== Clutter.KEY_Escape)
                     return Clutter.EVENT_PROPAGATE;
@@ -189,7 +211,8 @@ export default class OneBar extends Extension {
                 e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
                 ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
             this._on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
-            this._on(global.stage, 'notify::key-focus', () => this._scheduleAutoHide());
+            // A grab (modal dialog, menu) opened mid edge-drag takes the release: end the drag then.
+            this._on(global.stage, 'notify::key-focus', () => (Main.modalCount > 0 && this._dragCover && this._endDrag(), this._scheduleAutoHide()));
             this._on(settings, 'changed', () => this._apply(),
                 'changed::auto-hide', () => this._scheduleAutoHide());
             // Auto-hide must never hide a visible privacy indicator.
@@ -203,33 +226,44 @@ export default class OneBar extends Extension {
             // A power icon, so the quick-settings button is recognisable (the stock one shows the battery on laptops;
             // with no battery it already shows this very icon, so ours is shown only while the battery toggle is).
             // The stock system indicator may not exist yet at login: hook it when it lands in the box.
-            // Order: the battery (system indicator) leads the non-privacy icons, the power icon ends the group;
-            // disable puts the battery back last, where the stock shell adds it.
+            // Order: with a battery, the system indicator leads the non-privacy icons and the power icon ends the group;
+            // without one the system indicator itself shows the power glyph and ends the group. Disable puts it back
+            // last, where the stock shell adds it.
             let powerIcon;
-            const syncPowerIcon = () => (powerIcon.visible = !!qs._system?._systemItem.powerToggle.visible);
+            const systemInBox = () => qs._system?.get_parent() === qs._indicators ? qs._system : null;   // (it is created before it is added)
+            const syncPowerIcon = () => {
+                const sys = systemInBox(), battery = !!qs._system?._systemItem.powerToggle.visible;
+                powerIcon.visible = battery;
+                if (battery && sys)
+                    qs._indicators.set_child_below_sibling(sys, qs._brightness ?? null);
+                qs._indicators.set_child_above_sibling(battery || !sys ? powerIcon : sys, null);   // the group's last
+            };
             const alignBattery = () => this._alignBattery();
             const hookSystem = () => qs._system && (this._on(qs._system._systemItem.powerToggle, 'notify::visible', syncPowerIcon),
-                this._on(qs._system._indicator, 'notify::gicon', alignBattery, 'notify::width', alignBattery), alignBattery(),
-                syncPowerIcon(), qs._indicators.set_child_below_sibling(qs._system, qs._brightness ?? null));
+                this._on(qs._system._indicator, 'notify::gicon', alignBattery, 'notify::width', alignBattery), alignBattery());
             this._on(St.Settings.get(), 'notify::gtk-icon-theme', alignBattery);
             this._do(() => qs._indicators.add_child(powerIcon = new St.Icon({icon_name: 'system-shutdown-symbolic',
                 style_class: 'system-status-icon', visible: false})),
-            () => (powerIcon.destroy(), qs._system && qs._indicators.set_child_above_sibling(qs._system, null)));
+            () => (powerIcon?.destroy(), systemInBox() && qs._indicators.set_child_above_sibling(qs._system, null)));
             hookSystem();
+            syncPowerIcon();
             // Watch the privacy indicators, now and as they land (only those: each watch adds an undo, and other
             // extensions' indicators may come and go many times). Quick settings sets qs._camera etc. before adding them.
             this._privacyIndicators().forEach(watchVisible);
             this._on(qs._indicators, 'child-added', (_box, child) => (this._privacyIndicators().includes(child) && watchVisible(child),
                 child === qs._system && hookSystem(),
                 child instanceof St.BoxLayout && (child.orientation = qs._indicators.orientation),   // a late indicator stacks too
-                qs._indicators.set_child_above_sibling(powerIcon, null)));   // keep the power icon last
+                syncPowerIcon()));   // after hookSystem(): once per arrival; keeps the power glyph last
 
             // The undos go first: _apply() may throw halfway, after it created the tray. One undo per step, so one that
-            // throws does not skip the others; popped last first: _endDrag, tray, bubble, orientation, popup sides, and
-            // the stock clock's ellipsize and wrap mode (_setOrientation(false) leaves a horizontal clock ellipsized).
+            // throws does not skip the others; popped last first: _endDrag, tray, bubble, orientation (_setOrientation(false) also
+            // puts back the stock clock text and indicator alignments), popup sides, and the stock clock's ellipsize and wrap
+            // mode (_setOrientation(false) leaves a horizontal clock ellipsized).
             // (destroy() returns undefined, so the slot is cleared.)
             const clockText = panel.statusArea.dateMenu._clockDisplay.clutter_text;
             const [ellipsize, wrapMode] = [clockText.ellipsize, clockText.line_wrap_mode];
+            // (No closing of the open panel menu before the popup sides are reset: a menu still fading out can be allocated once more
+            // at the old edge and keep a flipped _arrowSide, but that is on a closed menu and its next open() recomputes it.)
             this._undo.push(() => clockText.set({ellipsize, line_wrap_mode: wrapMode}), () => this._setPopupSides(St.Side.TOP), () => this._setOrientation(false),
                 () => (this._bubble = this._bubble?.destroy()), () => (this._tray = this._tray?.destroy()), () => this._endDrag());
             this._apply();
@@ -332,7 +366,9 @@ export default class OneBar extends Extension {
         slider.x_expand = true;
         sizeItem.add_child(sizeItem.label = new St.Label({text: 'Icon size', y_align: Clutter.ActorAlign.CENTER}));   // .label, like PopupMenuItem
         sizeItem.add_child(slider);
-        sizeItem.connect('key-press-event', (_item, e) => slider.emit('key-press-event', e));   // arrow keys
+        // The slider takes the key focus itself and handles Left/Right (as 51's quick sliders do); the row shows it.
+        sizeItem.can_focus = false;
+        slider.connectObject('key-focus-in', () => (sizeItem.active = true), 'key-focus-out', () => (sizeItem.active = false), sizeItem);
         // A pointer drag moves the bar live and writes dconf once, at its end; arrow keys write at once.
         slider.connect('drag-begin', () => (this._liveThickness = this._thickness()));
         slider.connect('drag-end', () => this._commitThickness());
@@ -347,7 +383,8 @@ export default class OneBar extends Extension {
                 this._apply();
             }
         });
-        const sync = () => (slider.value = (this._thickness() - MIN_PX) / (MAX_PX - MIN_PX));
+        // (Stock step() continues from _unsnappedValue, which only drags reset: clear it, or a step after an outside change jumps.)
+        const sync = () => (slider._unsnappedValue = null, slider.value = (this._thickness() - MIN_PX) / (MAX_PX - MIN_PX));
         this._settings.connectObject('changed::thickness', sync, slider);   // slider owns the handler
         sync();
         menu.addMenuItem(sizeItem);
@@ -408,7 +445,7 @@ export default class OneBar extends Extension {
         const vertical = dx !== 0, [w, h] = vertical ? [thickPx, monitor.height] : [monitor.width, thickPx];
         const sideChanged = side !== this._side;
         if (sideChanged)
-            this._menu.close();   // the open menu is anchored to the old edge
+            this._menu.close({animate: false});   // the open menu is anchored to the old edge (an object: 51's signature; 50 reads it as NONE)
         this._side = side;
         this._edgeDir = [dx, dy];   // unit vector toward the bar's edge; [0] !== 0 means a vertical bar
 
@@ -435,7 +472,8 @@ export default class OneBar extends Extension {
             ['clock-bubble', '_bubble', ClockBubble],
         ]) {
             if (settings.get_boolean(key) !== !!this[prop])
-                this[prop] = this[prop] ? this[prop].destroy() : new Widget(side);
+                // (Stored before it is built: a build() that throws halfway leaves it to the undo's destroy().)
+                this[prop] ? (this[prop] = this[prop].destroy()) : (this[prop] = new Widget()).build(side);
             this[prop]?.setSide(side);
         }
     }
@@ -470,10 +508,26 @@ export default class OneBar extends Extension {
             ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child()])
             a && (a.orientation = o);   // another extension may have destroyed or emptied Activities
         this._bar.style_class = vertical ? 'one-bar-vertical' : '';
-        this._vertical = vertical;
+        const wasVertical = this._vertical;
+        this._vertical = vertical;   // what is applied now (_edgeDir[0] is what the position setting asks for; _apply() brings them together)
         this._alignBattery();
         // The theme sizes its panel and icons in em: a font size of thickness/PANEL_EM scales them all.
         this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;`;
+        // The stock 12-hour clock pads a one-digit hour with a figure space (a digit wide, invisible): a wrapped line would
+        // start with it and look off-centre. A vertical bar shows the clock's text without it, a horizontal one the stock text.
+        // The stock binding rewrites the padded text on every tick and format change; that fires notify::text, whose handler
+        // (enable()) calls this again and strips it again. Derived from the label's own text: another extension's text is only
+        // stripped (which converges, so no ping-pong with one that re-sets its text on notify::text), and the stock text is put
+        // back only if the label still holds it, stripped. No write when equal: it would only re-enter that handler.
+        const label = clock._clockDisplay, stock = clock._clock?.clock, bare = stock?.replaceAll('\u2007', '');
+        const shown = vertical ? label.text.replaceAll('\u2007', '') : label.text === bare ? stock : label.text;
+        // (A writer that undoes our write on notify::text would loop for ever, each notify arriving after the last write returned:
+        // at most 20 writes a second, then its text stays until the next second.)
+        const now = GLib.get_monotonic_time();
+        if (now - this._clockSince > GLib.USEC_PER_SEC)
+            [this._clockSince, this._clockWrites] = [now, 0];
+        if (label.text !== shown && this._clockWrites++ < 20)
+            label.text = shown;
         // Wrapped at words, and inside a word too long for the bar's width (no single line spills out sideways).
         text.set({line_wrap: vertical, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
         // Wrapped, the clock is taller; its button ignores the width when sizing its height. Measured unellipsized, it gets
@@ -483,8 +537,7 @@ export default class OneBar extends Extension {
         const [, need] = vertical ? clock.get_first_child().get_preferred_height(this._bar.width - 2 * clock._minHPadding) : [];
         clock.set_height(vertical ? Math.min(need, this._bar.height / 4) : -1);
         text.ellipsize = vertical && need <= this._bar.height / 4 ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
-        // Packed to its natural width and centred: filling the button's width would leave each icon at the start of its box.
-        Main.panel.statusArea.quickSettings._indicators.x_align = vertical ? Clutter.ActorAlign.CENTER : FILL;
+        (vertical || wasVertical) && this._centreIndicators(vertical);   // (a horizontal bar that never was vertical leaves them alone)
         // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
         for (const a of [box, this._dash._showAppsIcon])
             a.set({x_expand: vertical, y_expand: !vertical});
@@ -493,6 +546,20 @@ export default class OneBar extends Extension {
         this._sizeSeparator();
         // (Only an expanding container honours START in the dash's BinLayout.)
         container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
+    }
+
+    // A vertical bar centres each indicator's content (an icon box packed to its natural width: filling the button's width would
+    // leave each icon at the start of its box: quick settings' icons, an AppIndicator's box); `false` puts the stock FILL back.
+    // The clock and Activities lay themselves out.
+    _centreIndicators(vertical) {
+        const {statusArea: areas} = Main.panel, {CENTER, FILL} = Clutter.ActorAlign, [from, to] = vertical ? [FILL, CENTER] : [CENTER, FILL];
+        for (const a of Object.values(areas)) {
+            const content = a !== areas.dateMenu && a !== areas.activities && a?.get_first_child?.();   // (?.(): an extension may keep a non-actor)
+            if (content?.x_align === from && (vertical || content._oneBarCentred)) {   // (only what we centred goes back: an own CENTER, START or END stays)
+                content._oneBarCentred = vertical;   // (a property of the wrapper, which lives as long as its actor)
+                content.set({x_align: to});
+            }
+        }
     }
 
     // Open popup menus of the panel indicators away from the bar.

@@ -1,7 +1,7 @@
 # One Bar
 
-A GNOME Shell 50 extension that merges the top panel and the dock into one bar on any screen edge
-(top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings + power icon]`.
+A GNOME Shell 50 and 51 extension that merges the top panel and the dock into one bar on any screen edge
+(top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings, ending in the power glyph]`.
 Optional auto-hide, an overflow tray for third-party indicators, and a clock bubble (hover the clock for 2 s).
 Tab moves focus through the whole bar, the Menu key opens its settings menu, Escape returns focus to the window; the top-left hot corner keeps working.
 - **Resize**: drag the bar's inner edge, or use the "Icon size" slider (the same setting, 32..128 px). Either way the bar
@@ -29,7 +29,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 - The extension itself writes only its own GSettings (`org.gnome.shell.extensions.one-bar`); no network,
   no subprocesses, no files. The reused stock Dash still writes `org.gnome.shell favorite-apps` when you
   pin, unpin or reorder icons, and the stock app grid then rewrites `org.gnome.shell app-picker-layout`.
-- Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50"]`).
+- Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50", "51"]`; one codebase, no version checks: it feature-detects).
 - `InjectionManager` patches of `DashIcon.popupMenu`, `Dash.handleDragOver` (vertical reordering), `Dash._adjustIconSize`
   (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`:
   installed on the shared classes but acting only on our own dash; removed on disable (the stock Dash's two label timers are cancelled
@@ -39,16 +39,17 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   "Top Bar" entry is retargeted to the bar. Both are restored on disable.
 - The bar's font size is set from the thickness (thickness / 2.2 px: the theme's panel is 2.2em tall), so the theme's
   em-sized icons, dots and clock scale with it. AppIndicator icons keep the Ubuntu AppIndicators extension's own icon-size setting.
-- A power icon is added to the quick-settings button; it shows only while the stock battery indicator does
-  (without a battery the stock button already shows this icon). It ends the group and the battery leads it;
-  disable puts the battery back last. In a vertical bar with Yaru, the charging/plugged-in battery glyph is shifted
-  left by 3/16 of its width, so the battery itself (not glyph plus bolt) lines up with the other icons.
+- The power glyph always ends the quick-settings group. With a battery, the stock system indicator leads the group and an
+  added power icon (shown only while the battery toggle is) ends it; without one, the stock system indicator itself shows
+  the power glyph and ends the group, and our icon stays hidden. disable() puts the indicator back last. In a vertical bar
+  with Yaru, the charging/plugged-in battery glyph is shifted left by 3/16 of its width, so the battery itself (not glyph
+  plus bolt) lines up with the other icons.
 - The bar lives on the monitor chosen in "Show on" (the primary by default, and when the chosen one is unplugged);
   a hidden (auto-hide) bar is clipped to a 1 px sliver so it never paints over a neighbouring monitor.
 - The overview's own dash is hidden while the extension runs, and again if another extension shows it (Ubuntu Dock's own dash is left alone).
 - An edge drag puts a transparent actor over the stage, below the modal dialogs, until the button is released (a client
-  window under the pointer would otherwise take the events; a dialog that opens mid-drag stays clickable); it also makes a
-  lost release harmless. The resize cursor is set on the bar only, never on the whole stage.
+  window under the pointer would otherwise take the events), or until a dialog or menu takes the grab mid-drag (the drag
+  then ends and keeps its value; the dialog stays clickable); it also makes a lost release harmless. The resize cursor is set on the bar only, never on the whole stage.
 - Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under fullscreen windows, as the stock panel does.
 - `disable()` undoes every change in reverse order (see `_do` in `extension.js`); a failing undo is logged
   and the rest still run, and a throw during `enable()` rolls back the same way. Each undo is registered before its
@@ -56,14 +57,48 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 
 ## Files and tests
 - `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `schemas/`: the six settings. `SPEC.md`: the original design (partly historical).
-- `bash tests/run.sh [-v] [filter]` runs each `tests/*.test.js` in its own isolated headless gnome-shell (private
+- `bash tests/run.sh [-v] [filter]` runs against the GNOME Shell installed on the host (50 on the development machine; the
+  total line prints its version). It runs each `tests/*.test.js` in its own isolated headless gnome-shell (private
   runtime dir and D-Bus session, in-memory GSettings; the live session is never touched). `filter` is a file-name
   part or a test-name part (`a|b` = either). `ONEBAR_JOBS=n` caps the shells run at once (default 8; use 2-4 on a
   small machine); `ONEBAR_TIMEOUT` is the per-file limit in seconds (420). A run fails on any FAIL, crash or timeout,
   and on any gnome-shell error not on the short list of known Shell noise in `run.sh`; an error whose innermost stack
   frame is in `extension.js` or `widgets.js` always fails it. `tests/run.sh --self-test` checks that log filter alone.
-- `login.test.js` starts the shell in ubuntu mode with One Bar already enabled (`login.keyfile`), like a real login;
+  If the GNOME major of the Shell under test is not in `metadata.json`'s `shell-version` (a rolling VM reaching 52), `run.sh`
+  prints a note first: the extension will not load there.
+- `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with One Bar already enabled (`login.keyfile`), like a real login;
   `multimon.test.js` adds a second monitor; `tests/run.sh screenshots` also writes screenshots of every layout.
+  Tests that need something the machine lacks print `SKIP` with the reason: without the Yaru icon theme (Fedora) the Yaru battery-glyph
+  test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`. On a host with the ubuntu
+  session mode such a skip is a FAIL instead, so a skip there cannot hide a regression.
+- GNOME 51 is tested with the same suite in five headless VMs (KVM/QEMU, no libvirt), driven by `tests/vm.sh` and chosen
+  with `ONEBAR_VM` (each in `~/VMs/one-bar-<name>/`, SSH on 127.0.0.1 only; the GNOME versions are as of setup, `update` moves them):
+
+  | `ONEBAR_VM` | Distro | GNOME | Port | Image (in the VM directory's `dl/`) and how it was verified |
+  |---|---|---|---|---|
+  | `fedora` (default) | Fedora 45 | 51.1, stock (Adwaita) | 2251 | `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2`: signed CHECKSUM, https://fedoraproject.org/fedora.gpg |
+  | `ubuntu` | Ubuntu 26.10 | 51.0, Ubuntu's (Yaru, Ubuntu Dock, ubuntu session mode) | 2252 | `stonking-server-cloudimg-amd64.img`: signed SHA256SUMS, `/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg` |
+  | `debian` | Debian 14 "forky" (testing) | 51.0 | 2253 | `debian-14-generic-amd64-daily.qcow2`: SHA512SUMS (Debian does not sign its daily cloud images) |
+  | `opensuse` | openSUSE Tumbleweed | 51.1 | 2254 | `openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2`: `.sha256` signed by the openSUSE Project Signing Key |
+  | `arch` | Arch Linux | 51.1 | 2255 | `Arch-Linux-x86_64-cloudimg-<date>.qcow2`: `.SHA256` signed by the arch-boxes key |
+
+  Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which One Bar does not support. `tests/vm.sh create` sets a VM up once
+  (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
+  that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once; logs and screenshots come back to
+  `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run|stop|update` does that for every VM in turn.
+  `tests/vm.sh update ['command']` upgrades a VM's packages (or runs the command) on its clean snapshot and makes the result the
+  new snapshot (the old one is kept once as `ready-prev`). Only one VM runs at a time on the host (a lock in `~/VMs`; each takes 6 GB). `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync`
+  and `ssh` are there too; `tests/vm.sh` alone prints the usage). Each VM has network access (QEMU user
+  networking: guests reach the Internet, the LAN and the host's loopback services through NAT; only SSH is forwarded in) and an
+  output-only Intel HDA sound card: silent in test runs, played through the host's PipeWire in `desktop` (no capture device).
+- To try One Bar by hand on GNOME 51: `ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs
+  this tree's One Bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
+  `onebar` in automatically (the account has no password; the lock screen is off). `tests/vm.sh stop` (or closing the
+  window) ends it; `run`, `update` and `desktop` refuse to start while any VM's desktop is open. SSH in with `tests/vm.sh ssh`.
+- GNOME 51's headless startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell
+  after 90 s without a started script and restarts the file (at most twice; the stalled log is kept as `log.tryN`), and says
+  so. `login.test.js` is restarted only once: One Bar is enabled during that startup, so a stall caused by it
+  would come back, and two stalls in a row fail the run.
 
 ## License
 GNU General Public License v3.0; see `LICENSE`.

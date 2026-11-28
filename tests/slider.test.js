@@ -4,7 +4,7 @@ import Clutter from 'gi://Clutter';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
-import {harness, test, ok, eq, near, fresh, inst, prefs, settings, sleep, move, button, rclick, rect, pressKey, pickAt,
+import {harness, closeMenu, scroll, test, ok, eq, near, fresh, inst, prefs, settings, sleep, move, button, rclick, rect, centre, pressKey, pickAt,
     barBackground, defer, disable, clientWindow, resizeStrip, pointAt, thickness, uiScale, POSITIONS}
     from './lib.js';
 
@@ -26,8 +26,8 @@ export const run = harness(async () => {
     // A failed test must not leave the virtual button pressed for the next one.
     const release = () => button(Clutter.BUTTON_PRIMARY, false);
     await test('Icon size slider: Left/Right arrow keys change the thickness, clamped to 32..128', async () => {
-        const E = await fresh({thickness: 48}), slider = await openMenu(E), item = slider.get_parent();
-        item.grab_key_focus();
+        const E = await fresh({thickness: 48}), slider = await openMenu(E);
+        slider.grab_key_focus();
         await sleep(100);
         const key = pressKey;
         await key(Clutter.KEY_Right);
@@ -40,6 +40,65 @@ export const run = harness(async () => {
         for (let i = 0; i < 20; i++)
             await key(Clutter.KEY_Left);
         eq(settings().get_int('thickness'), 32, 'clamped at the minimum');
+        ok(E._menu.isOpen, 'menu stays open');
+    });
+
+    await test('Icon size slider: one arrow key is the stock tenth of the range, mirrored under RTL, and Right at the top stops at 128', async () => {
+        const E = await fresh({thickness: 48}), slider = await openMenu(E), key = pressKey;
+        slider.grab_key_focus();
+        await sleep(100);
+        const t = () => settings().get_int('thickness');
+        await key(Clutter.KEY_Right);
+        near(t() - 48, 9.6, 1, 'Right: a tenth of 32..128');
+        await key(Clutter.KEY_Left);
+        eq(t(), 48, 'Left undoes it');
+        slider.set_text_direction(Clutter.TextDirection.RTL);
+        await key(Clutter.KEY_Right);
+        near(48 - t(), 9.6, 1, 'RTL: Right shrinks');
+        await key(Clutter.KEY_Left);
+        eq(t(), 48, 'RTL: Left undoes it');
+        await key(Clutter.KEY_Left);
+        near(t() - 48, 9.6, 1, 'RTL: Left grows');
+        slider.set_text_direction(Clutter.TextDirection.LTR);
+        for (let i = 0; i < 12; i++)
+            await key(Clutter.KEY_Right);
+        eq(t(), 128, 'Right clamps at the maximum');
+        await key(Clutter.KEY_Right);
+        eq([t(), E._menu.isOpen], [128, true], 'and stays there');
+        slider.set_text_direction(Clutter.TextDirection.RTL);
+        for (let i = 0; i < 14; i++)
+            await key(Clutter.KEY_Right);
+        eq(t(), 32, 'RTL: Right clamps at the minimum');
+        eq(rect(E._bar)[3], 32 * uiScale(), 'the bar follows');
+    });
+
+    await test('Icon size slider: a step after an outside thickness change starts from the new thickness', async () => {
+        const E = await fresh({thickness: 48}), slider = await openMenu(E);
+        slider.grab_key_focus();
+        await sleep(100);
+        const t = () => settings().get_int('thickness');
+        await pressKey(Clutter.KEY_Right);
+        settings().set_int('thickness', 125);
+        await sleep(100);
+        await pressKey(Clutter.KEY_Right);
+        eq(t(), 128, 'Right after an outside change to 125 clamps at 128');
+        settings().set_int('thickness', 40);
+        await sleep(100);
+        await move(...centre(slider), 100);
+        await scroll(Clutter.ScrollDirection.UP);
+        near(t(), 40 + 1.92, 1, 'a wheel notch continues from 40');
+    });
+
+    await test('Icon size slider: a wheel notch over the slider moves the thickness, one dconf write each', async () => {
+        const E = await fresh({thickness: 48}), slider = await openMenu(E), writes = thicknessWrites();
+        await move(...centre(slider), 150);
+        const seen = [48];
+        for (const dir of ['UP', 'DOWN', 'DOWN']) {
+            await scroll(Clutter.ScrollDirection[dir]);
+            seen.push(settings().get_int('thickness'));
+        }
+        ok(seen[1] > 48 && seen[2] < seen[1] && seen[3] < seen[2], `up grows, down shrinks, one notch at a time: ${seen}`);
+        eq(writes.n, 3, 'one write per notch');
         ok(E._menu.isOpen, 'menu stays open');
     });
 
@@ -66,7 +125,7 @@ export const run = harness(async () => {
         ok(E._dash.iconSize > icon + 20, `the icons follow the bar: ${icon} -> ${E._dash.iconSize}`);
         eq(prefs().get_int('thickness'), Math.round(32 + 96 * slider.value), 'stored value is the slider value');
         // The edge drag still works afterwards.
-        E._menu.close();
+        closeMenu(E._menu);
         await sleep(200);
         await move(...resizeStrip('bottom', 700, prefs().get_int('thickness')), 100);
         defer(release);
@@ -87,7 +146,7 @@ export const run = harness(async () => {
         await move(x + w * 0.7, y + h / 2, 80);
         const t = thickness('bottom');
         ok(t > 48 && writes.n === 0, `live, unwritten: ${t}, ${writes.n}`);
-        E._menu.close(0);
+        closeMenu(E._menu);
         await button(Clutter.BUTTON_PRIMARY, false);
         await sleep(200);
         eq([writes.n, prefs().get_int('thickness')], [1, Math.round(t / uiScale())], 'stored once');
@@ -95,7 +154,7 @@ export const run = harness(async () => {
 
     await test('edge drag and slider together: a slider change in the middle of an edge drag wins until the next motion and is stored', async () => {
         const E = await fresh({thickness: 48}), slider = await openMenu(E), writes = thicknessWrites();
-        E._menu.close();
+        closeMenu(E._menu);
         await sleep(200);
         await move(...resizeStrip('bottom'), 100);
         defer(release);

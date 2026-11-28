@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
-import {harness, test, ok, eq, near, fresh, disable, inst, settings, sleep, move, click, rclick,
+import {harness, closeMenu, test, ok, eq, near, fresh, disable, inst, settings, sleep, move, click, rclick,
     parkPointer, centre, rect, workArea, pressKey, expected, side, POSITIONS, uiScale, addFake,
     barBackground, dashIcons, span, positionRow, clientWindow, defer, prefs, enable, liveHandlers} from './lib.js';
 
@@ -102,11 +102,33 @@ export const run = harness(async () => {
         ok(global.display.focus_window === win || !win.minimized, 'restored window can be focused');
     });
 
+    await test('the power glyph ends the quick-settings group: the system indicator last without a battery, leading with one (our icon last)', async () => {
+        await fresh();
+        const qs = P().statusArea.quickSettings, toggle = qs._system._systemItem.powerToggle, was = toggle.visible;
+        defer(() => (toggle.visible = was));
+        const power = qs._indicators.get_children().find(c => c.icon_name === 'system-shutdown-symbolic' && c.style_class === 'system-status-icon');
+        const kids = () => qs._indicators.get_children(), names = () => kids().map(c => c.constructor.name).join(' ');
+        for (const battery of [false, true, false, true]) {
+            battery ? toggle.show() : toggle.hide();
+            // Other extensions' indicators land after the stock ones (add_child) or before the brightness one (addExternalIndicator).
+            const late = [new St.BoxLayout(), new St.BoxLayout()];
+            qs._indicators.add_child(late[0]);
+            qs._indicators.insert_child_below(late[1], qs._brightness);
+            ok(kids().at(-1) === (battery ? power : qs._system) && power.visible === battery, `battery ${battery}: the power glyph (ours with a battery, else the system indicator) ends the group: ${names()}`);
+            battery && eq(kids().indexOf(qs._system), kids().indexOf(qs._brightness) - 1, `the system indicator leads the non-privacy icons: ${names()}`);
+            late.forEach(a => a.destroy());
+        }
+    });
+
     await test('the quick-settings button has a power icon, removed on disable', async () => {
         const qs = P().statusArea.quickSettings, count = () => qs._indicators.get_children()
             .filter(c => c.icon_name === 'system-shutdown-symbolic').length;
         await disable();
         const before = count();
+        // The power icon shows only while the battery toggle does: fake a battery where there is none (a VM).
+        const toggle = qs._system._systemItem.powerToggle, was = toggle.visible;
+        toggle.show();
+        defer(() => (toggle.visible = was));
         await fresh();
         const power = qs._indicators.get_children().find(c => c.icon_name === 'system-shutdown-symbolic' && c.style_class === 'system-status-icon');
         ok(power?.visible && power.mapped && qs.contains(power), 'power icon shown inside the quick-settings button');
@@ -263,7 +285,7 @@ export const run = harness(async () => {
                 await sleep(300);
             }
         }
-        E._menu.close(0);
+        closeMenu(E._menu);
         settings().set_boolean('clock-bubble', false);
         eq(menuItem('Clock bubble on hover').state, false, 'a settings change moves the switch');
     });
@@ -293,7 +315,7 @@ export const run = harness(async () => {
             ok(labels.some(l => /New Window/i.test(l)) && labels.some(l => /Unpin/i.test(l)) &&
                 labels.some(l => /Details/i.test(l)), `stock entries in [${labels}]`);
             ok(onInside(pos, rect(icon._menu.actor), rect(icon), 4), `menu on the inside of the icon ${pos}`);
-            icon._menu.close(0);
+            closeMenu(icon._menu);
             await sleep(200);
         }
     });
@@ -302,14 +324,14 @@ export const run = harness(async () => {
         const icon = dashIcons()[0];
         await rclick(...centre(icon));
         await sleep(400);
-        icon._menu.close(0);
+        closeMenu(icon._menu);
         await sleep(200);
         settings().set_string('position', 'left');
         await sleep(500);
         await rclick(...centre(icon));
         await sleep(500);
         eq(icon._menu._boxPointer._arrowSide, St.Side.LEFT);
-        icon._menu.close(0);
+        closeMenu(icon._menu);
     });
     await test('dash tooltips open on the inside, centred on the icon, every position', async () => {
         for (const pos of POSITIONS) {
@@ -418,7 +440,7 @@ export const run = harness(async () => {
             await sleep(500);
             ok(f.menu.isOpen, `indicator menu opens inside the popup ${pos}`);
             ok(E._tray.isOpen, 'tray stays open (non-modal)');
-            f.menu.close(0);
+            closeMenu(f.menu);
             await sleep(200);
             await click(...centre(btn));
             await sleep(500);
@@ -462,6 +484,6 @@ export const run = harness(async () => {
         await sleep(2500);
         ok(P().statusArea.dateMenu.menu.isOpen, 'calendar opens');
         ok(!inst()._bubble._popup.visible);
-        P().statusArea.dateMenu.menu.close(0);
+        closeMenu(P().statusArea.dateMenu.menu);
     });
 });

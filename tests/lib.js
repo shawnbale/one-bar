@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -32,7 +33,16 @@ export function near(a, b, tol = 1.5, msg = '') {
         throw new Error(`${msg} expected ~${b}, got ${a}`);
 }
 
-let passed = 0, failed = 0;
+let passed = 0, failed = 0, skipped = 0;
+// A test that cannot run in this environment (no Yaru, no Ubuntu Dock, ...) calls skip(reason): run.sh prints it as SKIP.
+class Skip extends Error {}
+// On an Ubuntu host (run.sh starts login.test.js in ubuntu mode there) Yaru and Ubuntu Dock must exist: that is a failure, not a skip.
+export function skip(reason) {
+    throw GLib.file_test('/usr/share/gnome-shell/modes/ubuntu.json', GLib.FileTest.EXISTS) ? new Error(`${reason}, but this is an Ubuntu host`) : new Skip(reason);
+}
+// Installed icon theme (e.g. 'Yaru': Ubuntu's, absent on Fedora) and extension (e.g. Ubuntu Dock).
+export const hasIconTheme = name => GLib.get_system_data_dirs().some(d => GLib.file_test(`${d}/icons/${name}`, GLib.FileTest.IS_DIR));
+export const hasExtension = uuid => !!Main.extensionManager.lookup(uuid);
 const only = (GLib.getenv('ONEBAR_ONLY') ?? '').toLowerCase().split('|').filter(Boolean);
 const cleanups = [];
 // Register something to undo when the current test ends (pass or fail), newest first.
@@ -46,8 +56,13 @@ export async function test(name, fn) {
         passed++;
         log(`PASS ${name}`);
     } catch (e) {
-        failed++;
-        log(`FAIL ${name}: ${e.message}\n   at ${(e.stack ?? '').split('\n').slice(0, 3).join(' <- ')}`);
+        if (e instanceof Skip) {
+            skipped++;
+            log(`SKIP ${name}: ${e.message}`);
+        } else {
+            failed++;
+            log(`FAIL ${name}: ${e.message}\n   at ${(e.stack ?? '').split('\n').slice(0, 3).join(' <- ')}`);
+        }
     }
     for (const fn of cleanups.splice(0).reverse()) {
         try {
@@ -75,9 +90,20 @@ for (const [obj, fn] of [[GLib, 'source_remove'], [GLib.Source, 'remove']]) {
 
 // `login`: the shell has already enabled One Bar at startup (see run.sh), so skip the setup that a test
 // runs on a shell without it.
+// What the shell looked like when the script started (login tests only; the script starts at startup-complete, with the
+// startup overview, if the Shell shows one, still up): the extension instance the shell enabled, the overview state.
+export const startup = {};
 export const harness = (body, login = false) => async () => {
+    log('HARNESS started');   // run.sh: a log without it is a shell that never ran its script
     try {
+        if (login)
+            Object.assign(startup, {state: ext()?.state, error: ext()?.error, obj: ext()?.stateObj, overview: Main.overview.visible,
+                mode: Main.sessionMode.currentMode, enabledKey: global.settings.get_strv('enabled-extensions').includes(UUID),
+                panelOut: Main.panel.get_parent() !== Main.layoutManager.panelBox, startingUp: Main.layoutManager._startingUp});
         await sleep(1500);
+        // Park the pointer mid-screen first: it can start at (0, 0) (Fedora, GNOME 51), and the first move away from
+        // there would push through the hot-corner barrier and open the overview.
+        await parkPointer(300);
         if (!login) {
             // Two stock favourites, and a first overview round trip so the overview's own dash is built.
             setFavorites();
@@ -91,7 +117,7 @@ export const harness = (body, login = false) => async () => {
         failed++;
         log(`FAIL harness: ${e}\n   at ${e.stack}`);
     }
-    log(`SUMMARY ${passed} passed, ${failed} failed`);
+    log(`SUMMARY ${passed} passed, ${failed} failed${skipped ? `, ${skipped} skipped` : ''}`);
     Meta.exit(failed ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
 };
 
@@ -107,12 +133,26 @@ export const side = n => St.Side[n.toUpperCase()];
 export async function enable() {
     Main.extensionManager.enableExtension(UUID);
     await sleep(150);
+    // 51 serialises enable/disable behind an AsyncMutex: allow for a slow turn before judging the state.
+    for (let i = 0; i < 30 && ext().state !== 1 /* ENABLED */ && ext().state !== 3 /* ERROR */; i++)
+        await sleep(100);
     ok(ext().state === 1 /* ENABLED */, `extension state ${ext().state}: ${ext().error}`);
 }
 export async function disable() {
     Main.extensionManager.disableExtension(UUID);
     await sleep(150);
+    for (let i = 0; i < 30 && ext().state === 1 /* ENABLED */; i++)   // (51 runs it behind an AsyncMutex)
+        await sleep(100);
 }
+
+// ---------------------------------------------------------------- menus without animation
+// PopupMenu open()/close() take a boolean-ish `animate` on 50 (one parameter: false means none, any object animates in a
+// PopupSubMenu) and a `{animate}` object on 51 (`open(params = {})`: no counted parameter; a boolean or 0 there means the
+// default, i.e. animated). The parameter count tells them apart, so this picks the argument that means "no animation".
+const noAnimation = menu => (menu.open.length ? false : {animate: false});
+// Show or hide `menu` at once, in this frame. Not for ModalDialog (its close() takes a timestamp).
+export const showMenu = menu => menu.open(noAnimation(menu));
+export const closeMenu = menu => menu.close(noAnimation(menu));
 
 // The tests' baseline, not the schema's defaults (position: the schema says left; most tests were written for a bottom bar).
 const DEFAULTS = {position: 'bottom', 'auto-hide': false, 'overflow-tray': true, 'clock-bubble': true, thickness: 48, monitor: ''};
@@ -123,11 +163,64 @@ export function prefs() {
         Gio.SettingsSchemaSource.get_default(), false);
     return prefsObj ??= new Gio.Settings({settings_schema: schemas.lookup('org.gnome.shell.extensions.one-bar', false)});
 }
+export const setPref = (k, v) => prefs()[{string: 'set_string', number: 'set_int', boolean: 'set_boolean'}[typeof v]](k, v);
 export function setPrefs(over = {}) {
-    for (const [k, v] of Object.entries({...DEFAULTS, ...over})) {
-        const set = {string: 'set_string', number: 'set_int', boolean: 'set_boolean'}[typeof v];
-        prefs()[set](k, v);
-    }
+    for (const [k, v] of Object.entries({...DEFAULTS, ...over}))
+        setPref(k, v);
+}
+// GNOME's interface settings, with `keys` put back when the test ends.
+export function interfaceSettings(...keys) {
+    const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), saved = keys.map(k => iface.get_value(k));
+    defer(() => keys.forEach((k, i) => iface.set_value(k, saved[i])));
+    return iface;
+}
+// The theme's look of the bar or the stock panel `a`: colours and font (not its size: the bar sets that from its thickness),
+// and those of its focused clock button (the focus ring carries the accent colour).
+const rgba = c => c && [c.red, c.green, c.blue, c.alpha];
+export function look(a) {
+    const n = a.get_theme_node(), f = n.get_font(), clock = Main.panel.statusArea.dateMenu;
+    clock.grab_key_focus();
+    const c = clock.get_theme_node();
+    global.stage.set_key_focus(null);
+    return {bg: rgba(n.get_background_color()), fg: rgba(n.get_foreground_color()), family: f.get_family(), weight: f.get_weight(),
+        focusBg: rgba(c.get_background_color()), focusFg: rgba(c.get_foreground_color()), focusShadow: rgba(c.get_box_shadow()?.color)};
+}
+// An AppIndicator-like fake (ubuntu-appindicators, appindicatorsupport): a PanelMenu.Button holding a 'panel-status-indicators-box'
+// with its icon: fixed-size (its own icon-size setting, 16 px), `padding: 0`, and in compact mode `-natural-hpadding: 10px`.
+// Returns the icon.
+export function addIndicator(name, size, buttonStyle) {
+    const b = new PanelMenu.Button(0.5, name), box = new St.BoxLayout({style_class: 'panel-status-indicators-box'});
+    const icon = new St.Icon({icon_name: 'dialog-information-symbolic', style_class: 'system-status-icon'});
+    if (size)
+        icon.set({style: 'padding: 0', height: size, icon_size: size});
+    box.add_child(icon);
+    b.add_child(box);
+    b.set_style(buttonStyle ?? null);
+    Main.panel.addToStatusArea(name, b, 0, 'right');
+    defer(() => b.destroy());
+    return icon;
+}
+export const addIndicators = () => ({em: addIndicator('fakeEm'), fixed16: addIndicator('fakeFixed', 16), compact: addIndicator('fakeCompact', 16, '-natural-hpadding: 10px')});
+// The ink [x, width] in px, in the label's own coordinates, of the wrapped line of its text that holds `needle`.
+export function timeInk(label, needle) {
+    const bytes = new TextEncoder().encode(label.text), it = label.clutter_text.get_layout().get_iter();   // (Pango indices count UTF-8 bytes)
+    do {
+        if (new TextDecoder().decode(bytes.slice(it.get_index(), it.get_index() + it.get_line_readonly().length)).includes(needle)) {
+            const [ink] = it.get_line_extents();
+            return [ink.x / Pango.SCALE, ink.width / Pango.SCALE];
+        }
+    } while (it.next_line());
+    ok(false, `a line holds ${needle}`);
+}
+// The clock label showing the faked WallClock text `fake` as the stock binding writes it, the bar then showing `want`. The real
+// clock's minute tick may overwrite it meanwhile, so it is written again (at most 3 times); the final text is asserted.
+export async function showClockText(label, fake, want) {
+    let n = 0;
+    do {
+        label.text = fake;
+        await sleep(400);
+    } while (label.text !== want && ++n < 3);
+    eq(label.text, want, 'the faked clock text is shown without the pad');
 }
 // Live settings object of the running extension.
 export const settings = () => inst()._settings;
@@ -149,6 +242,8 @@ export function setFavorites(n) {
     const ids = n === undefined ? ['org.gnome.Nautilus.desktop', 'org.gnome.TextEditor.desktop']
         : Shell.AppSystem.get_default().get_installed().filter(a => a.should_show())
             .map(a => a.get_id()).sort().slice(0, n);
+    if (ids.length < n)
+        throw new Error(`only ${ids.length} apps for ${n} favourites (run.sh adds 70 dummy apps)`);
     shellSettings().set_strv('favorite-apps', ids);
     return ids;
 }
@@ -172,6 +267,11 @@ export async function click(x, y, b = Clutter.BUTTON_PRIMARY) {
     await button(b, false, 200);
 }
 export const rclick = (x, y) => click(x, y, Clutter.BUTTON_SECONDARY);
+// One wheel notch at the pointer (Clutter.ScrollDirection.UP / DOWN).
+export async function scroll(direction, wait = 300) {
+    ptr().notify_discrete_scroll(now(), direction, Clutter.ScrollSource.WHEEL, Clutter.ScrollFinishFlags.NONE);
+    await sleep(wait);
+}
 let _kbd;
 export async function pressKey(keyval) {
     _kbd ??= global.stage.get_context().get_backend().get_default_seat()
@@ -283,6 +383,8 @@ export function snapshot() {
         wrap: text.line_wrap, align: text.line_alignment, clockH: clock.height,
         clockPrefH: clock.get_preferred_height(-1),
         arrows: Object.entries(P.statusArea).map(([k, i]) => [k, i.menu?._boxPointer?._arrowSide]),
+        aligns: Object.entries(P.statusArea).map(([k, i]) => [k, i?.get_first_child()?.x_align]),
+        clockIsStock: clock._clockDisplay.text === clock._clock.clock,   // (not the text itself: it changes with the minute)
         workArea: workArea(), uiKids: Main.uiGroup.get_n_children(), tracked: lm._trackedActors.length,
         cursor: global.stage.cursor_type, modal: Main.modalCount,
         overviewDash: [Main.overview.dash.visible, Main.overview.dash.natural_height_set],

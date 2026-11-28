@@ -3,6 +3,6 @@
   "name": "One Bar",
   "version-name": "1.0",
   "description": "Merges the top panel and the dock into a single bar on any screen edge.",
-  "shell-version": ["50"],
+  "shell-version": ["50", "51"],
   "settings-schema": "org.gnome.shell.extensions.one-bar"
 }

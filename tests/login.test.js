@@ -1,12 +1,12 @@
-// The login path: the shell enables One Bar during startup (run.sh: ubuntu mode, enabled-extensions and
+// The login path: the shell enables One Bar during startup (run.sh: ubuntu mode where it exists, enabled-extensions and
 // auto-hide preset), before the first overview, the async quick-settings indicators and the other extensions
 // (Ubuntu Dock, which also hides the stock overview dash) have settled.
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import Clutter from 'gi://Clutter';
 
-import {harness, test, ok, eq, near, inst, ext, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
-    resizeStrip, thickness, rect, uiScale, dashIcons, span} from './lib.js';
+import {harness, startup, test, ok, eq, near, inst, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
+    resizeStrip, thickness, rect, uiScale, dashIcons, span, skip, hasExtension} from './lib.js';
 
 const DOCK = 'ubuntu-dock@ubuntu.com';
 const overviewDashGone = () => {
@@ -16,7 +16,22 @@ const overviewDashGone = () => {
 
 export const run = harness(async () => {
     await test('login: the shell enabled One Bar during startup, and its quick-settings indicators hold the auto-hidden bar', async () => {
-        eq(ext().state, 1, 'enabled at startup');
+        // The state captured by the harness before any test code ran: the shell enabled One Bar itself, during startup
+        // (enabled-extensions in the preset keyfile), not a test; the script starts at startup-complete.
+        ok(startup.enabledKey, 'One Bar is in enabled-extensions (the preset keyfile)');
+        eq(startup.state, 1, `enabled by the shell at startup, state ${startup.state}: ${startup.error}`);
+        ok(startup.obj && inst() === startup.obj, 'the instance the shell enabled at startup is the one running (no test enabled it again)');
+        ok(startup.panelOut && inst()._bar.mapped && !startup.startingUp, 'the bar replaced the panel when the startup animation finished');
+        // GNOME 51 starts every session in the overview (50 on Ubuntu starts on the desktop): then the bar was enabled
+        // while the startup overview ran, and has to hold up there.
+        const gs = global.settings;   // 51 dropped the key and always starts in the overview; 50 follows it (Ubuntu's schema override: false)
+        eq(startup.overview, !gs.settings_schema.has_key('start-in-overview') || gs.get_boolean('start-in-overview'), `startup overview: ${startup.overview}`);
+        if (startup.overview) {
+            eq(visiblePx('right'), 32, 'the startup overview holds the auto-hide bar');
+            hasExtension(DOCK) || overviewDashGone();   // the stock dash is hidden before the user sees the startup overview (Ubuntu Dock's own is left alone)
+            await screenshot('login-startup-overview');
+            Main.overview.hide();
+        }
         await sleep(1500);
         ok(inst()._slidOut && visiblePx('right') === 1, 'auto-hidden');
         const qs = Main.panel.statusArea.quickSettings, camera = qs._camera;
@@ -30,17 +45,23 @@ export const run = harness(async () => {
         eq(visiblePx('right'), 1, 'hides again');
     });
     await test('login: with Ubuntu Dock enabled, One Bar leaves the dock\'s own dash alone', async () => {
+        if (!hasExtension(DOCK))
+            skip('Ubuntu Dock is not installed (not an Ubuntu session)');
         const d = Main.overview.dash;   // the dock replaces the overview controls' dash with its own
         eq(d.constructor.name, 'DockDash', 'the dock is the overview\'s dash');
         ok(d.visible && d.height !== 0, `dock dash visible ${d.visible}, height ${d.height}`);
     });
     await test('login: the stock overview dash stays out of the Activities overview, also after Ubuntu Dock is disabled', async () => {
-        ok(Main.extensionManager.lookup(DOCK)?.state === 1, 'Ubuntu Dock is enabled at login (it hides the stock dash too)');
+        const dock = hasExtension(DOCK);   // without it (Fedora) only the stock dash's part runs
+        ok(!dock || Main.extensionManager.lookup(DOCK).state === 1, 'Ubuntu Dock is enabled at login (it hides the stock dash too)');
         Main.overview.show();
         await sleep(1200);
+        dock || overviewDashGone();
         await screenshot('login-overview');
         Main.overview.hide();
         await sleep(800);
+        if (!dock)
+            return;
         // Its disable() shows the stock dash again; One Bar must hide it again.
         Main.extensionManager.disableExtension(DOCK);
         await sleep(1000);
@@ -55,8 +76,10 @@ export const run = harness(async () => {
         const power = qs._indicators.get_children().find(c => c.icon_name === 'system-shutdown-symbolic' && c.style_class === 'system-status-icon');
         ok(power, 'power icon present');
         const kids = qs._indicators.get_children();
-        ok(kids.at(-1) === power, `the power icon ends the group, although it was added before the stock indicators existed: ${kids.map(c => c.constructor.name)}`);
-        eq(kids.indexOf(qs._system), kids.indexOf(qs._brightness) - 1, 'the battery leads the non-privacy icons');
+        const names = kids.map(c => c.constructor.name);
+        toggle.visible ? ok(kids.at(-1) === power && kids.indexOf(qs._system) === kids.indexOf(qs._brightness) - 1,
+                `the power icon ends the group (added before the stock indicators existed), the battery leads: ${names}`)
+            : ok(kids.at(-1) === qs._system, `without a battery the system indicator (the power glyph) ends the group: ${names}`);
         eq(power.visible, toggle.visible, 'shown together with the battery toggle, so the stock icon is never doubled');
         const was = toggle.visible;
         defer(() => (was ? toggle.show() : toggle.hide()));

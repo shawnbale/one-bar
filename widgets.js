@@ -2,8 +2,8 @@
 //   OverflowTray: moves third-party indicators out of the panel's right box into a popup behind an
 //                 arrow button; Shell-owned indicators (BUILT_INS) always stay in the bar.
 //   ClockBubble:  shows the clock enlarged after the pointer rests on it.
-// destroy() on either puts everything back (it returns undefined; extension.js uses that to clear its
-// slot). `reparent` is also used by extension.js.
+// `new X().build(side)` makes either; destroy() puts everything back, also after a build() that threw halfway (it
+// returns undefined; extension.js uses that to clear its slot). `reparent` is also used by extension.js.
 //
 // Private GNOME Shell internals touched: Main.panel._rightBox (indicators are moved in and out of it),
 // statusArea[*].container (to identify them; null entries are skipped; the arrow goes before quick settings' container,
@@ -40,7 +40,7 @@ function makePopup(side, child) {
 }
 
 export class OverflowTray {
-    constructor(side) {
+    build(side) {
         this._content = new St.BoxLayout();
         this._popup = makePopup(side, this._content);
         this._icon = new St.Icon({icon_name: ARROW_ICONS[side], style_class: 'system-status-icon'});
@@ -57,6 +57,7 @@ export class OverflowTray {
         Main.overview.connectObject('showing', () => this._popup.close(BoxPointer.PopupAnimation.NONE), this);
         this.setSide(side);
         this._sweep();
+        return this;
     }
 
     get isOpen() {
@@ -77,10 +78,10 @@ export class OverflowTray {
         Main.overview.disconnectObject(this);
         this._sweepSource && GLib.Source.remove(this._sweepSource);
         // Index 0 in reverse keeps the original order.
-        for (const c of this._content.get_children().reverse())
+        for (const c of this._content?.get_children().reverse() ?? [])
             reparent(c, Main.panel._rightBox, 0);
-        this._popup.destroy();
-        this._button.destroy();
+        this._popup?.destroy();
+        this._button?.destroy();
     }
 
     _toggle() {
@@ -124,7 +125,7 @@ export class OverflowTray {
 }
 
 export class ClockBubble {
-    constructor(side) {
+    build(side) {
         this._dateMenu = Main.panel.statusArea.dateMenu;
         this._label = new St.Label({style_class: 'one-bar-clock-bubble'});
         // Mirror the panel clock's text for the bubble's whole life (the binding goes with the label).
@@ -133,6 +134,7 @@ export class ClockBubble {
         this._popup = makePopup(side, this._label);
         this._dateMenu.connectObject('notify::hover', () => this._restartHoverTimer(), this);
         this._dateMenu.menu.connectObject('open-state-changed', () => this._restartHoverTimer(), this);
+        return this;
     }
 
     setSide(side) {
@@ -141,10 +143,10 @@ export class ClockBubble {
     }
 
     destroy() {
-        this._dateMenu.disconnectObject(this);
-        this._dateMenu.menu.disconnectObject(this);
+        this._dateMenu?.disconnectObject(this);
+        this._dateMenu?.menu.disconnectObject(this);
         this._cancelTimer();
-        this._popup.destroy();
+        this._popup?.destroy();
     }
 
     _cancelTimer() {

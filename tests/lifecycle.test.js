@@ -8,9 +8,9 @@ import {Dash, DashIcon} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {harness, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
+import {harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources,
-    liveHandlers, liveSources, panel, POSITIONS, H, dashIcons, setFavorites, settings} from './lib.js';
+    liveHandlers, liveSources, panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets} from './lib.js';
 
 const watched = () => [panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
     global.stage, panel().statusArea.dateMenu, panel().statusArea.dateMenu.menu, panel().statusArea.quickSettings,
@@ -130,8 +130,17 @@ export const run = harness(async () => {
         await sleep(400);
         ok(panel().statusArea.quickSettings.menu.isOpen);
         await disable();
-        panel().statusArea.quickSettings.menu.close(0);
+        closeMenu(panel().statusArea.quickSettings.menu);
         await sleep(200);
+        // A menu still fading out when the stock panel is back can be allocated once more at the old edge, and the stock BoxPointer
+        // then flips its _arrowSide to BOTTOM (seen on Debian 51.0 and Arch 51.1). That leftover of a closed menu is stock behaviour,
+        // recomputed at the next open, so the snapshot is compared after one more open and close. A disable() that left the user's
+        // side (_userArrowSide) at BOTTOM would still show: the reopened menu would open with its arrow at the bottom.
+        showMenu(panel().statusArea.quickSettings.menu);
+        await sleep(300);
+        eq(panel().statusArea.quickSettings.menu._boxPointer._userArrowSide, 0, 'the stock side (TOP) is the menu\'s own');
+        closeMenu(panel().statusArea.quickSettings.menu);
+        await sleep(300);
         same(warm, 'quick settings');
         eq(Main.modalCount, 0, 'no modal grab left behind');
         await parkPointer();
@@ -226,6 +235,64 @@ export const run = harness(async () => {
         disarm();
         eq(thrown, msg, 'enable() rethrows the failure');
     };
+    await test('a throw at any step of enable() (each change registered, then not run) rolls back to the stock shell, every undo coping', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const base = snapshot(), proto = Object.getPrototypeOf(ext().stateObj), realDo = proto._do, realLog = globalThis.logError;
+        const logged = [];
+        globalThis.logError = (e, ...a) => (logged.push(String(e)), realLog(e, ...a));   // disable() logs an undo that throws
+        defer(() => ((proto._do = realDo), (globalThis.logError = realLog)));
+        let step = 1;
+        for (; ; step++) {
+            let n = 0;
+            proto._do = function (change, undo) {
+                if (++n !== step)
+                    return realDo.call(this, change, undo);
+                this._undo.push(undo);
+                throw new Error('injected');
+            };
+            let thrown = null;
+            try {
+                ext().stateObj.enable();
+            } catch (e) {
+                thrown = e.message;
+            }
+            proto._do = realDo;
+            if (thrown === null) {   // past the last step: it enabled
+                ext().stateObj.disable();
+                break;
+            }
+            eq(thrown, 'injected', `step ${step} rethrown`);
+            await sleep(200);   // the stock panel reallocates
+            same(base, `after a throw at step ${step}`);
+            eq(logged, [], `no undo failed after a throw at step ${step}`);
+        }
+        ok(step > 30, `every step was tried (${step - 1})`);
+        await sleep(300);
+        same(base, 'after the sweep');
+    });
+    await test('a throw inside the build() of the tray or the clock bubble, after its popup exists, leaves no trace', async () => {
+        const {OverflowTray} = await widgets(), menu = panel().statusArea.dateMenu.menu, sweep = OverflowTray.prototype._sweep;
+        for (const [name, arm, disarm] of [
+            ['tray', () => (OverflowTray.prototype._sweep = () => {
+                throw new Error('injected');
+            }), () => (OverflowTray.prototype._sweep = sweep)],
+            ['clock bubble', () => (menu.connectObject = () => {
+                throw new Error('injected');
+            }), () => delete menu.connectObject]]) {
+            await fresh();
+            await disable();
+            await sleep(300);
+            const base = snapshot(), handlers = liveHandlers(...watched());
+            arm();
+            defer(disarm);
+            failedEnable(disarm);
+            await sleep(300);
+            same(base, `after a throw in the ${name}'s build()`);
+            eq(liveHandlers(...watched()), handlers, `no handler left by the ${name}`);
+        }
+    });
     await test('a throw halfway through _patchDash (its 2nd override) leaves no stock method patched', async () => {
         await fresh();
         await disable();
@@ -249,7 +316,7 @@ export const run = harness(async () => {
         const ifs = Main.layoutManager._interfaceSettings;
         ifs.set_boolean('enable-hot-corners', true);
         defer(() => ifs.reset('enable-hot-corners'));
-        await fresh({thickness: 64});
+        await fresh({thickness: 64, position: 'left'});   // vertical: the indicators' alignment and the clock text are changed too
         await disable();
         await sleep(300);
         const base = snapshot(), clock = panel().statusArea.dateMenu._clockDisplay;
@@ -343,9 +410,22 @@ export const run = harness(async () => {
         await disable();
         await sleep(300);
         eq(errors, [], 'no failing undo');
-        same(base, 'with Activities gone', ['boxKids', 'arrows']);
+        same(base, 'with Activities gone', ['boxKids', 'arrows', 'aligns']);
         eq(snapshot().boxKids.slice(1), base.boxKids.slice(1), 'centre and right boxes');
         eq(snapshot().arrows, base.arrows.filter(([k]) => k !== 'activities'), 'stock menu arrows');
+        eq(snapshot().aligns, base.aligns.filter(([k]) => k !== 'activities'), 'indicator alignments');
+    });
+    await test('disable() with the system indicator not yet in the quick-settings box does not reorder it', async () => {
+        await fresh();
+        await disable();
+        const qs = panel().statusArea.quickSettings, sys = qs._system, box = qs._indicators, real = box.set_child_above_sibling;
+        const stray = [];   // calls Clutter rejects with a CRITICAL: a child that is not in the box
+        box.set_child_above_sibling = (child, sibling) => (child.get_parent() === box || stray.push(child), real.call(box, child, sibling));
+        box.remove_child(sys);   // as at login: created, not yet added
+        defer(() => (delete box.set_child_above_sibling, sys.get_parent() || box.add_child(sys)));
+        await enable();
+        await disable();
+        eq(stray.length, 0, 'nothing outside the box was reordered');
     });
     // Last: on the old code it destroys the stock left box (the Shell would need a restart).
     await test('a throw halfway through moving the panel boxes into the bar leaves the stock boxes alive in the panel', async () => {

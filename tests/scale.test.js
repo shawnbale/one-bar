@@ -5,9 +5,10 @@ import Gio from 'gi://Gio';
 import St from 'gi://St';
 import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {harness, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS, uiScale,
-    settings, inst, rclick, barBackground, centre, disable, enable, pickAt, W, H} from './lib.js';
+import {harness, closeMenu, showMenu, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS, uiScale,
+    settings, inst, rclick, same, barBackground, centre, disable, enable, pickAt, W, H, skip, hasIconTheme} from './lib.js';
 
 const qs = () => Main.panel.statusArea.quickSettings;
 const icons = () => qs()._indicators.get_children().flatMap(c => c.visible ? [c, ...c.get_children()] : [])
@@ -17,6 +18,16 @@ const iconSize = a => a.get_theme_node().get_length('icon-size') / uiScale();
 export const run = harness(async () => {
     await test('scale: system icons grow with the thickness', async () => {
         let last = 0;
+        // A VM without NetworkManager or a sound server (Debian, Arch) has no network or volume icon: only the power glyph is
+        // left. Where fewer than two quick-settings icons exist, an external indicator like another extension's adds one
+        // (the same stock class, so its icon is sized by the same theme rule as the real ones).
+        await fresh({position: 'left'});
+        if (icons().length < 2) {
+            const ind = new QuickSettings.SystemIndicator();
+            ind._addIndicator().icon_name = 'dialog-information-symbolic';
+            qs().addExternalIndicator(ind);
+            defer(() => ind.destroy());
+        }
         for (const t of [32, 48, 64, 96]) {
             await fresh({position: 'left', thickness: t});
             const sizes = icons().map(iconSize), dot = Main.panel.statusArea.activities.get_first_child().get_first_child().get_first_child();
@@ -75,10 +86,10 @@ export const run = harness(async () => {
             fake.destroy();
             for (const [name, menu] of [['qs', Main.panel.statusArea.quickSettings.menu], ['date', Main.panel.statusArea.dateMenu.menu],
                 ['ctx', E._menu]]) {
-                menu.open(false);
+                showMenu(menu);
                 await sleep(500);
                 out[name] = menu.actor.get_transformed_size().map(Math.round);
-                menu.close(false);
+                closeMenu(menu);
                 await sleep(200);
             }
             return out;
@@ -154,7 +165,7 @@ export const run = harness(async () => {
                     await sleep(500);
                     ok(E._menu.isOpen, 'menu open');
                     ok(Gio.File.new_for_path(await screenshot(`scale-${pos}-${t}-menu`)).query_exists(null));
-                    E._menu.close(false);
+                    closeMenu(E._menu);
                 }
             }
     });
@@ -200,6 +211,8 @@ export const run = harness(async () => {
         }
     });
     await test('scale: in a vertical bar with Yaru, a charging battery glyph is shifted so the battery lines up', async () => {
+        if (!hasIconTheme('Yaru'))
+            skip('the Yaru icon theme is not installed (its battery glyphs are the only ones drawn off-centre)');
         const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), old = iface.get_string('icon-theme');
         const icon = qs()._system._indicator, oldIcon = icon.gicon;
         defer(() => (iface.set_string('icon-theme', old), icon.gicon = oldIcon));
@@ -286,21 +299,35 @@ export const run = harness(async () => {
                     bad.push(`${tag}: ${n} not reachable`);
             }
         };
+        // With seconds shown, the stock clock writes a new text every second; the frame after it (not before) allocates and wraps it, so
+        // a check landing in between sees the old allocation or an unwrapped layout (seen on Debian 51.0 in a loaded VM). A finding is
+        // therefore taken again 150 ms later and counts only if it persists.
+        const settled = async fn => {
+            const n = bad.length;
+            fn();
+            if (bad.length > n) {
+                bad.length = n;
+                await sleep(150);
+                fn();
+            }
+        };
         // Realistic clocks (weekday, date and seconds) fit whole: never ellipsized, a wrapped one never clipped.
         for (const pos of POSITIONS) {
             for (const t of [32, 48]) {
                 await fresh({position: pos, thickness: t});
                 await sleep(400);
-                check(`${pos}/${t}`);
-                if (ct.get_layout().is_ellipsized())
-                    bad.push(`${pos}/${t}: '${disp.text}' is ellipsized`);
-                const need = clock.get_first_child().get_preferred_height(clock.width - 2 * clock._minHPadding)[1];
-                if ((pos === 'left' || pos === 'right') && clock.height + 0.5 < need)
-                    bad.push(`${pos}/${t}: clock clipped (${Math.round(clock.height)} < ${Math.round(need)})`);
-                // ... and no wider than the bar (with seconds the time alone is wider: it breaks inside the word).
-                const textW = ct.get_layout().get_pixel_extents()[1].width;
-                if ((pos === 'left' || pos === 'right') && textW > rect(inst()._bar)[2] + 0.5)
-                    bad.push(`${pos}/${t}: '${disp.text}' is ${textW} px wide in the bar`);
+                await settled(() => {
+                    check(`${pos}/${t}`);
+                    if (ct.get_layout().is_ellipsized())
+                        bad.push(`${pos}/${t}: '${disp.text}' is ellipsized`);
+                    const need = clock.get_first_child().get_preferred_height(clock.width - 2 * clock._minHPadding)[1];
+                    if ((pos === 'left' || pos === 'right') && clock.height + 0.5 < need)
+                        bad.push(`${pos}/${t}: clock clipped (${Math.round(clock.height)} < ${Math.round(need)})`);
+                    // ... and no wider than the bar (with seconds the time alone is wider: it breaks inside the word).
+                    const textW = ct.get_layout().get_pixel_extents()[1].width;
+                    if ((pos === 'left' || pos === 'right') && textW > rect(inst()._bar)[2] + 0.5)
+                        bad.push(`${pos}/${t}: '${disp.text}' is ${textW} px wide in the bar`);
+                });
             }
         }
         // Forced long texts (as a clock-changing extension may set): words that wrap past the bar's length, and one long word.

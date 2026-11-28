@@ -5,7 +5,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 
-import {harness, test, ok, eq, defer, fresh, disable, inst, settings, prefs, sleep, move, button, click,
+import {harness, closeMenu, test, ok, eq, defer, fresh, disable, inst, settings, prefs, sleep, move, button, click,
     rclick, parkPointer, centre, rect, workArea, expected, sliver, resizeStrip, visiblePx, pickAt,
     dashIcons, panel, pointAt, clientWindow, resizeCursor, thickness, CURSOR, POSITIONS, uiScale, W, H, pressKey} from './lib.js';
 
@@ -68,7 +68,7 @@ export const run = harness(async () => {
             await button(Clutter.BUTTON_SECONDARY, true);
             await button(Clutter.BUTTON_SECONDARY, false);
             eq(settings().get_int('thickness'), 100, `a right-click on the edge does not resize ${pos}`);
-            E._menu.close(0);
+            closeMenu(E._menu);
         }
     });
     await test('resize strip covers the whole inner edge over buttons; a click elsewhere on them still works', async () => {
@@ -87,13 +87,13 @@ export const run = harness(async () => {
             await click(...centre(clock));
             await sleep(400);
             ok(panel().statusArea.dateMenu.menu.isOpen, `clicking the middle of the clock still opens the calendar ${pos}`);
-            panel().statusArea.dateMenu.menu.close(0);
+            closeMenu(panel().statusArea.dateMenu.menu);
             await parkPointer();
             const icon = dashIcons()[0];
             await rclick(...centre(icon));
             await sleep(400);
             ok(icon._menu?.isOpen, `right-click on the middle of an app icon still opens its menu ${pos}`);
-            icon._menu.close(0);
+            closeMenu(icon._menu);
         }
     });
     await test('resize drag does not hide an auto-hide bar even when the pointer leaves it', async () => {
@@ -162,11 +162,12 @@ export const run = harness(async () => {
         }
     });
     // ------------------------------------------------------------------ grabs during a drag, and the drawn cursor
-    await test('a modal dialog opened mid-drag (polkit, end session) stays clickable; the drag ends at the next motion after it', async () => {
+    await test('a modal dialog opened mid-drag (polkit, end session) stays clickable; its grab ends the drag', async () => {
         const E = await fresh();
         await startDrag(E);
         const st = modalDialog();
         await sleep(600);
+        ok(!E._dragCover && prefs().get_int('thickness') === 70, 'the dialog\'s grab ended the drag and stored its value');
         const [bx, by] = centre(st.button);
         ok(pickAt(bx, by) !== E._dragCover, `the cover is not over the dialog's button (${pickAt(bx, by)})`);
         await move(bx, by, 150);
@@ -178,11 +179,19 @@ export const run = harness(async () => {
         ok(!E._dragCover, 'the first motion after the dialog closed ended the drag');
         eq(prefs().get_int('thickness'), 70, 'the drag value was stored');
     });
-    await test('a modal dialog opened mid-drag and closed with Escape: the next motion ends the drag', async () => {
-        const E = await fresh();
+    await test('a modal dialog or quick settings opened mid-drag from the keyboard ends the drag; Escape closes the dialog', async () => {
+        let E = await fresh();
+        await startDrag(E);
+        panel().toggleQuickSettings();
+        await sleep(600);
+        ok(!E._dragCover && prefs().get_int('thickness') === 70, 'quick settings\' grab ended the drag and stored its value');
+        closeMenu(panel().statusArea.quickSettings.menu);
+        await button(Clutter.BUTTON_PRIMARY, false, 200);
+        E = await fresh();
         await startDrag(E);
         const st = modalDialog();
         await sleep(600);
+        ok(!E._dragCover, 'the dialog\'s grab ended the drag');
         await button(Clutter.BUTTON_PRIMARY, false, 200);
         await pressKey(Clutter.KEY_Escape);
         await sleep(400);
@@ -194,7 +203,7 @@ export const run = harness(async () => {
     await test('the resize cursor is not drawn over a modal dialog or quick settings opened from the keyboard while the pointer is on the strip', async () => {
         for (const [name, open, close] of [
             ['dialog', () => modalDialog().d, d => d.close(0)],
-            ['quick settings', () => panel().toggleQuickSettings(), () => panel().statusArea.quickSettings.menu.close(0)]]) {
+            ['quick settings', () => panel().toggleQuickSettings(), () => closeMenu(panel().statusArea.quickSettings.menu)]]) {
             await fresh();
             const arrow = await drawnAt(960, 400), resize = await drawnAt(...resizeStrip('bottom'));
             ok(arrow !== resize, `the arrow (${arrow}) and resize (${resize}) cursors are told apart`);

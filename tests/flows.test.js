@@ -4,8 +4,8 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, defer, fresh, setPrefs, enable, disable, inst, settings, prefs, sleep, move, button,
-    click, rclick, pressKey, parkPointer, centre, rect, snapshot, same, addFake, barBackground, sliver, resizeStrip,
+import {harness, closeMenu, test, ok, eq, defer, fresh, enable, disable, inst, settings, prefs, sleep, move, button,
+    click, rclick, pressKey, parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip,
     thickness, visiblePx, trackSources, liveHandlers, liveSources, panel, POSITIONS, uiScale, ext, H} from './lib.js';
 
 const watched = () => [panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
@@ -86,7 +86,7 @@ export const run = harness(async () => {
             await rclick(...barBackground());
             await sleep(300);
             ok(E._menu.isOpen, `menu opens right after the drag ${pos}`);
-            E._menu.close(0);
+            closeMenu(E._menu);
             await sleep(200);
         }
     });
