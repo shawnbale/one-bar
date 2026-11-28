@@ -326,7 +326,7 @@ export function visiblePx(pos) {
     const [x, y, w, h] = rect(inst()._bar);
     return {bottom: H - y, top: y + h, left: x + w, right: W - x}[pos];
 }
-// A point on the bar's own background (not on any child) away from the resize strip, or throws.
+// A point on the bar's own background (not on any child) away from the resize strip, or throws with what covers its centre.
 export function barBackground() {
     const bar = inst()._bar, [x0, y0, w, h] = rect(bar);
     for (let i = 0; i < 400; i++) {
@@ -334,7 +334,7 @@ export function barBackground() {
         if (global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y) === bar)
             return [x, y];
     }
-    throw new Error('no bar background point');
+    throw new Error(`no bar background point (bar ${[x0, y0, w, h]}; at its centre: ${pickAt(x0 + w / 2, y0 + h / 2)})`);
 }
 export const pickAt = (x, y) => global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
 // App icons of our dash (the DashIcon buttons).

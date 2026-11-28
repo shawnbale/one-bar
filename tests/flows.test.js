@@ -18,6 +18,7 @@ export const run = harness(async () => {
         const item = label => E._menu._getMenuItems().find(i => i.label.text === label);
         const openMenu = async () => {
             if (!E._menu.isOpen) {
+                await move(...sliver(prefs().get_string('position')), 400);   // (brings back a bar that Auto-hide, just switched on, slid out)
                 await rclick(...barBackground());
                 await sleep(300);
             }
