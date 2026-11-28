@@ -72,8 +72,8 @@ run_one() {   # run_one file
 #   Gvc-WARNING "Failed to connect context": the stock volume control (Gvc) finds no sound server (VMs without PipeWire/PulseAudio
 #   running for the private test session, e.g. openSUSE Tumbleweed); CalendarServer "was not provided by any .service files":
 #   openSUSE Tumbleweed does not install the Shell's calendar server (evolution-data-server integration), the stock clock asks for it.
-#   "Received property Actions with type aa{sv}": a GDBus proxy's type check on a Debian session service (no JS stack, from the
-#   first files of a Debian run, before and without our clock/indicator changes).
+#   "Received property Actions with type aa{sv}": Debian testing, about 80 s after the shells start, in every running shell at the same
+#   instant; also in three stock shells on a VM without One Bar. No JS stack. Probably power-profiles-daemon (its activation times out first).
 #   These are raised by stock code (resource:///org/gnome/shell/ui, Gvc), never from our files (the filter still reports a record
 #   whose innermost frame is in extension.js or widgets.js).
 NOISE='AT-SPI: Error retrieving accessibility bus address|MalcontentTimer1[.]Child[.]Error[.]Busy|ubuntu-dock|dashtodock|DockDash|Gjs_ui_appDisplay_FolderIcon|is not part of the IconGrid|property "children", (this[.]_pages[[]pageIndex[]]|page) is undefined|firstIcon[.]icon|NM[.]Object::client|transient scope|PipeWire|libmutter|Source ID [0-9]+ was not found|Could not load a pixbuf from icon theme|Gvc-WARNING [*][*]: [0-9:.]+: Failed to connect context: Connection refused|The name org[.]gnome[.]Shell[.]CalendarServer was not provided by any [.]service files|Received property Actions with type aa[{]sv[}] does not match expected type as in the expected interface'
