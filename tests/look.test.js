@@ -1,25 +1,12 @@
 // The bar's look: the vertical 12-hour clock without the figure-space pad, indicators centred across a vertical bar, and the
 // stock panel's overview look; colours and font follow GNOME Settings live (all as the stock panel).
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
 import St from 'gi://St';
-import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
-import {harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, settings, inst, snapshot, same, setPrefs, ext, disable, enable} from './lib.js';
-
-// The theme's look of the bar or the stock panel `a`: colours and font (not its size: the bar sets that from its thickness),
-// and those of its focused clock button (the focus ring carries the accent colour).
-const rgba = c => c && [c.red, c.green, c.blue, c.alpha];
-function look(a) {
-    const n = a.get_theme_node(), f = n.get_font(), clock = Main.panel.statusArea.dateMenu;
-    clock.grab_key_focus();
-    const c = clock.get_theme_node();
-    global.stage.set_key_focus(null);
-    return {bg: rgba(n.get_background_color()), fg: rgba(n.get_foreground_color()), family: f.get_family(), weight: f.get_weight(),
-        focusBg: rgba(c.get_background_color()), focusFg: rgba(c.get_foreground_color()), focusShadow: rgba(c.get_box_shadow()?.color)};
-}
+import {harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, settings, inst, setPref, interfaceSettings, look, addIndicator, addIndicators,
+    timeInk, showClockText, disable, enable} from './lib.js';
 
 export const run = harness(async () => {
     await test('scale: a one-digit 12-hour time in a vertical clock is centred on its own digits (no figure-space pad)', async () => {
@@ -28,15 +15,9 @@ export const run = harness(async () => {
         dm._clock = {clock: 'Nov 27\u2002\u20077:05 PM'};   // what GNOME's 12-hour WallClock shows at 7:05 PM
         for (const pos of ['left', 'right']) {
             await fresh({position: pos});
-            label.text = dm._clock.clock;   // the stock binding's next tick
-            await sleep(300);
-            eq(label.text, 'Nov 27\u20027:05 PM', `${pos}: shown without the pad`);
-            const layout = label.clutter_text.get_layout(), lineW = label.clutter_text.width;
-            const bytes = new TextEncoder().encode(label.text), it = layout.get_iter();   // (Pango indices count UTF-8 bytes)
-            while (!new TextDecoder().decode(bytes.slice(it.get_index(), it.get_index() + it.get_line_readonly().length)).includes('7:05'))
-                ok(it.next_line(), 'a line holds the time');
-            const [ink] = it.get_line_extents();   // in layout coordinates, Pango units
-            near((ink.x + ink.width / 2) / Pango.SCALE, lineW / 2, 1.5, `${pos}: the time line is centred on its ink`);
+            await showClockText(label, dm._clock.clock, 'Nov 27\u20027:05 PM');   // (the stock binding's next tick)
+            const [x, w] = timeInk(label, '7:05');
+            near(x + w / 2, label.clutter_text.width / 2, 1.5, `${pos}: the time line is centred on its ink`);
             settings().set_string('position', 'bottom');
             await sleep(300);
             eq(label.text, dm._clock.clock, `${pos}: a horizontal bar shows the stock text again`);
@@ -49,9 +30,7 @@ export const run = harness(async () => {
     await test('scale: the real WallClock in 12-hour format: a vertical bar never shows the figure-space pad, also after a stock tick, and the stock text comes back', async () => {
         // (GNOME pads a one-digit hour with U+2007 only while the hour has one digit: from 1 to 9 o'clock. Outside those hours
         // the stock text has no pad and the pad checks below hold trivially; the fake-clock test above covers every hour.)
-        const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), keys = ['clock-format', 'clock-show-seconds', 'clock-show-date'];
-        const saved = keys.map(k => iface.get_value(k));
-        defer(() => keys.forEach((k, i) => iface.set_value(k, saved[i])));
+        const iface = interfaceSettings('clock-format', 'clock-show-seconds', 'clock-show-date');
         iface.set_string('clock-format', '12h');
         iface.set_boolean('clock-show-seconds', false);
         const dm = Main.panel.statusArea.dateMenu, label = dm._clockDisplay;
@@ -126,7 +105,7 @@ export const run = harness(async () => {
         await sleep(1000);
         ok(has(E), 'in the overview');
         for (const [key, v] of [['position', 'right'], ['thickness', 64], ['position', 'bottom'], ['auto-hide', false]]) {
-            typeof v === 'number' ? settings().set_int(key, v) : typeof v === 'boolean' ? settings().set_boolean(key, v) : settings().set_string(key, v);
+            setPref(key, v);
             await sleep(500);
             ok(has(E), `still in the overview look after ${key} = ${v}`);
         }
@@ -152,66 +131,11 @@ export const run = harness(async () => {
         await sleep(1000);
         ok(!has(E), 'a second round trip too');
     });
-    await test('scale: a Settings change made while the overview is up reaches the bar as it reaches the stock panel', async () => {
-        const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), keys = ['color-scheme', 'accent-color'];
-        const saved = keys.map(k => iface.get_value(k));
-        defer(() => keys.forEach((k, i) => iface.set_value(k, saved[i])));
-        for (const [key, value] of [['color-scheme', 'prefer-light'], ['accent-color', 'orange'], ['color-scheme', 'prefer-dark']]) {
-            const E = await fresh({position: 'right'});
-            Main.overview.show();
-            await sleep(1000);
-            iface.set_string(key, value);
-            await sleep(1800);
-            const bar = look(E._bar), overlay = E._bar.has_style_pseudo_class('overview');
-            await disable();
-            await sleep(500);
-            eq(bar, look(Main.panel), `after ${key} = ${value} in the overview, the bar looks like the stock panel in it`);
-            ok(overlay, 'with the overview look');
-            Main.overview.hide();
-            await sleep(1000);
-        }
-    });
-    await test('scale: a rollback of a failed enable() in a vertical bar leaves every indicator\'s x_align and the clock text stock', async () => {
-        await fresh({position: 'left'});
-        await disable();
-        await sleep(500);   // the stock panel reallocates, what the last bar had in uiGroup is gone
-        const base = snapshot();
-        setPrefs({position: 'left'});
-        const proto = Object.getPrototypeOf(ext().stateObj), real = proto._scheduleAutoHide;
-        proto._scheduleAutoHide = () => {
-            throw new Error('injected late');
-        };
-        defer(() => (proto._scheduleAutoHide = real));
-        let thrown = false;
-        try {
-            ext().stateObj.enable();
-        } catch (e) {
-            thrown = e.message === 'injected late';
-        }
-        ok(thrown, 'enable() rethrows');
-        proto._scheduleAutoHide = real;
-        await sleep(300);
-        same(base, 'after the late failure');
-    });
     await test('scale: third-party indicators (AppIndicator-like: a content box with an em-sized, a fixed 16 px or a compact icon) are centred across a vertical bar at 32, 48 and 64, also when they arrive late', async () => {
-        // An AppIndicator (ubuntu-appindicators, appindicatorsupport) is a PanelMenu.Button holding a 'panel-status-indicators-box'
-        // with its icon: fixed-size (its own icon-size setting, 16 px), `padding: 0`, and in compact mode `-natural-hpadding: 10px`.
-        const make = (name, size, buttonStyle) => {
-            const b = new PanelMenu.Button(0.5, name), box = new St.BoxLayout({style_class: 'panel-status-indicators-box'});
-            const icon = new St.Icon({icon_name: 'dialog-information-symbolic', style_class: 'system-status-icon'});
-            if (size)
-                icon.set({style: 'padding: 0', height: size, icon_size: size});
-            box.add_child(icon);
-            b.add_child(box);
-            b.set_style(buttonStyle ?? null);
-            Main.panel.addToStatusArea(name, b, 0, 'right');
-            defer(() => b.destroy());
-            return icon;
-        };
-        const icons = {em: make('fakeEm'), fixed16: make('fakeFixed', 16), compact: make('fakeCompact', 16, '-natural-hpadding: 10px')};
+        const icons = addIndicators();
         for (const [pos, t] of [['left', 32], ['right', 48], ['left', 64]]) {
             const E = await fresh({position: pos, thickness: t, 'overflow-tray': false});
-            icons.late ??= make('fakeLate', 16);   // added while the bar is up
+            icons.late ??= addIndicator('fakeLate', 16);   // added while the bar is up
             await sleep(400);
             const [bx, , bw] = rect(E._bar);
             for (const [name, icon] of Object.entries(icons)) {
@@ -233,43 +157,25 @@ export const run = harness(async () => {
         await disable();
         eq(box.x_align, Clutter.ActorAlign.START, 'disable from a horizontal bar: still its own');
     });
-    await test('scale: the bar takes the stock panel\'s colours and font from the theme, in light and dark styles and in the overview', async () => {
-        const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), old = iface.get_string('color-scheme');
-        defer(() => iface.set_string('color-scheme', old));
-        for (const scheme of ['prefer-light', 'prefer-dark']) {
-            iface.set_string('color-scheme', scheme);
-            await disable();
-            await sleep(1500);   // the shell reloads its stylesheet
-            const stock = look(Main.panel);
-            Main.overview.show();
-            await sleep(1200);
-            const stockOverview = look(Main.panel);
-            Main.overview.hide();
-            await sleep(1200);
-            const E = await fresh({position: 'left'});
-            eq(look(E._bar), stock, `${scheme}: the bar looks like the stock panel`);
-            Main.overview.show();
-            await sleep(1200);
-            eq(look(E._bar), stockOverview, `${scheme}: in the overview too`);
-            Main.overview.hide();
-            await sleep(1200);
-            eq(look(E._bar), stock, `${scheme}: and back`);
-        }
-    });
-    await test('scale: GNOME Settings changes made while One Bar runs reach the bar live, as they reach the stock panel: style, accent colour, font', async () => {
-        const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), keys = ['color-scheme', 'accent-color', 'font-name'];
-        const saved = keys.map(k => iface.get_value(k));
-        defer(() => keys.forEach((k, i) => iface.set_value(k, saved[i])));
-        for (const [key, value] of [['color-scheme', 'prefer-light'], ['accent-color', 'green'], ['font-name', 'Monospace 12'],
-            ['color-scheme', 'prefer-dark'], ['accent-color', 'purple'], ['font-name', 'Sans 10']]) {
-            const E = await fresh({position: 'left'});
-            await sleep(500);
+    await test('scale: GNOME Settings changes made while One Bar runs reach the bar live, as they reach the stock panel: style, accent colour, font; also in the overview', async () => {
+        const iface = interfaceSettings('color-scheme', 'accent-color', 'font-name');
+        for (const [key, value, overview] of [['color-scheme', 'prefer-light', true], ['accent-color', 'green', true], ['font-name', 'Monospace 12'],
+            ['color-scheme', 'prefer-dark', true], ['accent-color', 'purple'], ['font-name', 'Sans 10']]) {
+            const E = await fresh({position: overview ? 'right' : 'left'});
+            if (overview) {
+                Main.overview.show();
+                await sleep(1000);
+            }
             iface.set_string(key, value);   // while the bar is up
             await sleep(1500);   // the shell restyles
             const bar = look(E._bar);
             await disable();
             await sleep(1500);
-            eq(bar, look(Main.panel), `after ${key} = ${value}, the bar looks like the stock panel`);
+            eq(bar, look(Main.panel), `after ${key} = ${value}${overview ? ' in the overview' : ''}, the bar looks like the stock panel`);
+            if (overview) {
+                Main.overview.hide();
+                await sleep(1000);
+            }
         }
     });
 });

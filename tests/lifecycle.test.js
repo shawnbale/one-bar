@@ -318,7 +318,7 @@ export const run = harness(async () => {
         const ifs = Main.layoutManager._interfaceSettings;
         ifs.set_boolean('enable-hot-corners', true);
         defer(() => ifs.reset('enable-hot-corners'));
-        await fresh({thickness: 64});
+        await fresh({thickness: 64, position: 'left'});   // vertical: the indicators' alignment and the clock text are changed too
         await disable();
         await sleep(300);
         const base = snapshot(), clock = panel().statusArea.dateMenu._clockDisplay;

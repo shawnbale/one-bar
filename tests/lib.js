@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -162,11 +163,64 @@ export function prefs() {
         Gio.SettingsSchemaSource.get_default(), false);
     return prefsObj ??= new Gio.Settings({settings_schema: schemas.lookup('org.gnome.shell.extensions.one-bar', false)});
 }
+export const setPref = (k, v) => prefs()[{string: 'set_string', number: 'set_int', boolean: 'set_boolean'}[typeof v]](k, v);
 export function setPrefs(over = {}) {
-    for (const [k, v] of Object.entries({...DEFAULTS, ...over})) {
-        const set = {string: 'set_string', number: 'set_int', boolean: 'set_boolean'}[typeof v];
-        prefs()[set](k, v);
-    }
+    for (const [k, v] of Object.entries({...DEFAULTS, ...over}))
+        setPref(k, v);
+}
+// GNOME's interface settings, with `keys` put back when the test ends.
+export function interfaceSettings(...keys) {
+    const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'}), saved = keys.map(k => iface.get_value(k));
+    defer(() => keys.forEach((k, i) => iface.set_value(k, saved[i])));
+    return iface;
+}
+// The theme's look of the bar or the stock panel `a`: colours and font (not its size: the bar sets that from its thickness),
+// and those of its focused clock button (the focus ring carries the accent colour).
+const rgba = c => c && [c.red, c.green, c.blue, c.alpha];
+export function look(a) {
+    const n = a.get_theme_node(), f = n.get_font(), clock = Main.panel.statusArea.dateMenu;
+    clock.grab_key_focus();
+    const c = clock.get_theme_node();
+    global.stage.set_key_focus(null);
+    return {bg: rgba(n.get_background_color()), fg: rgba(n.get_foreground_color()), family: f.get_family(), weight: f.get_weight(),
+        focusBg: rgba(c.get_background_color()), focusFg: rgba(c.get_foreground_color()), focusShadow: rgba(c.get_box_shadow()?.color)};
+}
+// An AppIndicator-like fake (ubuntu-appindicators, appindicatorsupport): a PanelMenu.Button holding a 'panel-status-indicators-box'
+// with its icon: fixed-size (its own icon-size setting, 16 px), `padding: 0`, and in compact mode `-natural-hpadding: 10px`.
+// Returns the icon.
+export function addIndicator(name, size, buttonStyle) {
+    const b = new PanelMenu.Button(0.5, name), box = new St.BoxLayout({style_class: 'panel-status-indicators-box'});
+    const icon = new St.Icon({icon_name: 'dialog-information-symbolic', style_class: 'system-status-icon'});
+    if (size)
+        icon.set({style: 'padding: 0', height: size, icon_size: size});
+    box.add_child(icon);
+    b.add_child(box);
+    b.set_style(buttonStyle ?? null);
+    Main.panel.addToStatusArea(name, b, 0, 'right');
+    defer(() => b.destroy());
+    return icon;
+}
+export const addIndicators = () => ({em: addIndicator('fakeEm'), fixed16: addIndicator('fakeFixed', 16), compact: addIndicator('fakeCompact', 16, '-natural-hpadding: 10px')});
+// The ink [x, width] in px, in the label's own coordinates, of the wrapped line of its text that holds `needle`.
+export function timeInk(label, needle) {
+    const bytes = new TextEncoder().encode(label.text), it = label.clutter_text.get_layout().get_iter();   // (Pango indices count UTF-8 bytes)
+    do {
+        if (new TextDecoder().decode(bytes.slice(it.get_index(), it.get_index() + it.get_line_readonly().length)).includes(needle)) {
+            const [ink] = it.get_line_extents();
+            return [ink.x / Pango.SCALE, ink.width / Pango.SCALE];
+        }
+    } while (it.next_line());
+    ok(false, `a line holds ${needle}`);
+}
+// The clock label showing the faked WallClock text `fake` as the stock binding writes it, the bar then showing `want`. The real
+// clock's minute tick may overwrite it meanwhile, so it is written again (at most 3 times); the final text is asserted.
+export async function showClockText(label, fake, want) {
+    let n = 0;
+    do {
+        label.text = fake;
+        await sleep(400);
+    } while (label.text !== want && ++n < 3);
+    eq(label.text, want, 'the faked clock text is shown without the pad');
 }
 // Live settings object of the running extension.
 export const settings = () => inst()._settings;
