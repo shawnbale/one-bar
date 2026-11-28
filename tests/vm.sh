@@ -18,7 +18,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 if [ "${ONEBAR_VM:-}" = all ]; then   # run or stop every VM, one after another
     case $1 in run|stop) ;; *) echo "ONEBAR_VM=all: run or stop only" >&2; exit 2 ;; esac
-    st=0; for v in fedora ubuntu debian opensuse arch; do echo "== $v"; ONEBAR_VM=$v "$0" "$@" || st=1; done; exit $st
+    st=0; for v in fedora ubuntu debian opensuse arch; do echo "== $v"; ONEBAR_VM=$v bash "$0" "$@" || st=1; done; exit $st
 fi
 case ${ONEBAR_VM:-fedora} in
 fedora) NAME=one-bar-fedora45 P=2251 IMG=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
