@@ -29,7 +29,8 @@
 //     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
 //   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
 //   every statusArea button's first child (x_align: FILL, the stock value, becomes CENTER in a vertical bar so each indicator's
-//     glyph is centred, and goes back; any other value, and the clock's and Activities' children, are left alone);
+//     glyph is centred, and goes back; any other value, and the clock's and Activities' children, are left alone; the child we
+//     centred carries a JS property `_oneBarCentred`, so an own CENTER stays);
 //   Main.panel's 'overview' style pseudo-class (read once at enable(): the bar then follows the overview's showing/hiding
 //     itself, as the stock panel does, and the theme's #panel.overview look applies to it);
 //   statusArea.quickSettings._indicators (orientation; our power icon is added to it, and it is reordered so
@@ -103,7 +104,7 @@ export default class OneBar extends Extension {
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
         this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
             this._liveThickness = this._monitor = null;
-        this._edgeDir = [0, 0], this._thicknessPx = 0, this._vertical = false;   // no edge until _apply() finds a monitor
+        this._edgeDir = [0, 0], this._thicknessPx = 0, this._vertical = false, this._clockWrites = this._clockSince = 0;   // no edge until _apply() finds a monitor
         try {
             const panel = Main.panel, ctx = St.ThemeContext.get_for_stage(global.stage);
             const settings = this._settings = this.getSettings();
@@ -520,7 +521,12 @@ export default class OneBar extends Extension {
         // back only if the label still holds it, stripped. No write when equal: it would only re-enter that handler.
         const label = clock._clockDisplay, stock = clock._clock?.clock, bare = stock?.replaceAll('\u2007', '');
         const shown = vertical ? label.text.replaceAll('\u2007', '') : label.text === bare ? stock : label.text;
-        if (label.text !== shown)
+        // (A writer that undoes our write on notify::text would loop for ever, each notify arriving after the last write returned:
+        // at most 20 writes a second, then its text stays until the next second.)
+        const now = GLib.get_monotonic_time();
+        if (now - this._clockSince > GLib.USEC_PER_SEC)
+            [this._clockSince, this._clockWrites] = [now, 0];
+        if (label.text !== shown && this._clockWrites++ < 20)
             label.text = shown;
         // Wrapped at words, and inside a word too long for the bar's width (no single line spills out sideways).
         text.set({line_wrap: vertical, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
@@ -548,9 +554,11 @@ export default class OneBar extends Extension {
     _centreIndicators(vertical) {
         const {statusArea: areas} = Main.panel, {CENTER, FILL} = Clutter.ActorAlign, [from, to] = vertical ? [FILL, CENTER] : [CENTER, FILL];
         for (const a of Object.values(areas)) {
-            const content = a !== areas.dateMenu && a !== areas.activities && a?.get_first_child();
-            if (content?.x_align === from)   // (only the stock alignment is changed: an indicator's own START or END stays)
+            const content = a !== areas.dateMenu && a !== areas.activities && a?.get_first_child?.();   // (?.(): an extension may keep a non-actor)
+            if (content?.x_align === from && (vertical || content._oneBarCentred)) {   // (only what we centred goes back: an own CENTER, START or END stays)
+                content._oneBarCentred = vertical;   // (a property of the wrapper, which lives as long as its actor)
                 content.set({x_align: to});
+            }
         }
     }
 

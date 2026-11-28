@@ -6,7 +6,8 @@
 #           cloud-init NoCloud seed (served once on 127.0.0.1), GNOME packages, cloud-init disabled afterwards (its datasource
 #           timeouts would hold sshd back), then the clean snapshot 'ready'. Takes the host lock like run and update.
 #   start / stop: boot headless / shut down cleanly.   reset: (stopped) back to the 'ready' snapshot.
-#   update ['command']: run a command (default: the distro's upgrade) on the clean snapshot, reboot, and make the result the new 'ready' snapshot.
+#   update ['command']: run a command (default: the distro's upgrade) on the clean snapshot, reboot, and make the result the new 'ready' snapshot
+#           (the old one stays as 'ready-prev': `qemu-img snapshot -a ready-prev disk.qcow2` on the stopped VM undoes a bad update).
 #   sync: copy the working tree (without .git) into the VM.   ssh [cmd]: a shell or command in the VM.
 #   run [-v] [filter]: back to the clean snapshot, boot, sync, run tests/run.sh in the VM (ONEBAR_JOBS=3), shut down;
 #           logs and screenshots come back to $DIR/results/. One VM at a time on the host (a lock in ~/VMs; 6 GB each).
@@ -55,7 +56,7 @@ running() { [ -f "$DIR/qemu.pid" ] && kill -0 "$(cat "$DIR/qemu.pid")" 2>/dev/nu
 qemu() {   # qemu [extra qemu args]; 9>&-: qemu must not inherit the run lock
     qemu-system-x86_64 -name "$NAME" -enable-kvm -cpu host -smp 6 -m 6G -drive file="$DIR/disk.qcow2",if=virtio \
         -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:"$PORT"-:22 -pidfile "$DIR/qemu.pid" \
-        -audiodev "${AUDIO:-none},id=snd" -device intel-hda -device hda-duplex,audiodev=snd "$@" 9>&-   # a sound card (silent unless AUDIO)
+        -audiodev "${ONEBAR_AUDIO:-none},id=snd" -device intel-hda -device hda-output,audiodev=snd "$@" 9>&-   # a sound card (silent unless ONEBAR_AUDIO)
 }
 wait_ssh() { for _ in $(seq 90); do vm true 2>/dev/null && return; sleep 2; done; false; }
 start() {   # start [extra qemu args]
@@ -93,7 +94,9 @@ create)
     stop; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
 update)   # update ['command']: on the clean snapshot, run the command (default: the distro's upgrade), reboot, retake the snapshot
     lock_idle; trap 'stop || true' EXIT   # (also when the command fails: no VM left running)
-    stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; vm "${2:-$UPGRADE}"; stop; start; stop
+    stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"
+    qemu-img snapshot -d ready-prev "$DIR/disk.qcow2" 2>/dev/null || true; qemu-img snapshot -c ready-prev "$DIR/disk.qcow2"   # (the one generation back)
+    start; vm "${2:-$UPGRADE}"; stop; start; stop
     qemu-img snapshot -d ready "$DIR/disk.qcow2"; qemu-img snapshot -c ready "$DIR/disk.qcow2" ;;
 start) start ;;
 stop) lock; stop ;;
@@ -101,13 +104,13 @@ reset) running && { echo "stop the VM first" >&2; exit 1; }; qemu-img snapshot -
 sync) sync_tree ;;
 ssh) shift; vm "$@" ;;
 run)
-    shift; lock_idle
+    shift; lock_idle; trap 'stop || true' EXIT   # (also when a step fails: no VM left running)
     stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; sync_tree
     st=0; vm "rm -rf out; mkdir out; cd one-bar && ONEBAR_TMP=~/out ONEBAR_JOBS=3 bash tests/run.sh $(printf '%q ' "$@")" || st=$?
     mkdir -p "$DIR/results"; rsync -a --safe-links --delete -e "ssh ${SSHOPT[*]}" onebar@127.0.0.1:out/ "$DIR/results/"
     stop; echo "(VM logs and screenshots copied to $DIR/results/; the VM is shut down)"; exit $st ;;
 desktop)
-    lock_idle
+    lock_idle; trap 'stop || true' EXIT   # (until the window is up)
     stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; sync_tree
     vm 'bash -s' <<'EOF'
 set -e
@@ -122,7 +125,7 @@ printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=onebar\n' | sudo tee
 sudo systemctl enable gdm 2>/dev/null || true   # (Arch installs it disabled)
 sudo systemctl set-default graphical.target
 EOF
-    stop; : >"$DIR/desktop"
-    AUDIO=pipewire qemu -vga virtio -display gtk,zoom-to-fit=on -daemonize && wait_ssh && echo "GNOME is starting in the QEMU window (logged in as onebar)" ;;
+    stop; : >"$DIR/desktop"; trap - EXIT
+    ONEBAR_AUDIO=pipewire qemu -vga virtio -display gtk,zoom-to-fit=on -daemonize && wait_ssh && echo "GNOME is starting in the QEMU window (logged in as onebar)" ;;
 *) sed -n '2,/^set -e/{/^set -e/!p}' "$0"; exit 2 ;;   # (the usage is the header comment)
 esac

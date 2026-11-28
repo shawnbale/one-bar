@@ -87,10 +87,10 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once; logs and screenshots come back to
   `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run|stop|update` does that for every VM in turn.
   `tests/vm.sh update ['command']` upgrades a VM's packages (or runs the command) on its clean snapshot and makes the result the
-  new snapshot. Only one VM runs at a time on the host (a lock in `~/VMs`; each takes 6 GB). `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync`
+  new snapshot (the old one is kept once as `ready-prev`). Only one VM runs at a time on the host (a lock in `~/VMs`; each takes 6 GB). `tests/vm.sh stop` shuts down a VM started otherwise (`start`, `reset`, `sync`
   and `ssh` are there too; `tests/vm.sh` alone prints the usage). Each VM has network access (QEMU user
-  networking) and an Intel HDA sound card: silent in test runs, played
-  through the host's PipeWire in `desktop`.
+  networking: guests reach the Internet, the LAN and the host's loopback services through NAT; only SSH is forwarded in) and an
+  output-only Intel HDA sound card: silent in test runs, played through the host's PipeWire in `desktop` (no capture device).
 - To try One Bar by hand on GNOME 51: `ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs
   this tree's One Bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
   `onebar` in automatically (the account has no password; the lock screen is off). `tests/vm.sh stop` (or closing the

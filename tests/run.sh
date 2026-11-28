@@ -97,6 +97,10 @@ problems() {
   grep -E 'BAD-REMOVE.*one-bar@user\.local/(extension|widgets)\.js' "$1" | cut -c1-300
 }
 
+# every_problem log noise [pre]: problems of the log and of the logs of its stalled tries (log.try1, ...: an error from our
+# files must not be lost because the restart passed).
+every_problem() { local l; for l in "$1" "$1".try*; do [ -e "$l" ] && problems "$l" "${@:2}"; done; }
+
 # The filter's self-test: noise from stock code passes, the same message raised in our files does not.
 self_test() {
   local d E=file:///x/one-bar@user.local/extension.js W=file:///x/one-bar@user.local/widgets.js
@@ -121,6 +125,8 @@ self_test() {
   for t in ours1 ours2; do
     [ -n "$(problems "$d/$t" "$NOISE|$NOISE_LOGIN" 1)" ] || { echo "self-test: noise raised in our files ($t) was not reported"; ok=; }
   done
+  : >"$d/log"; cp "$d/ours1" "$d/log.try1"
+  [ -n "$(every_problem "$d/log" "$NOISE" 1)" ] || { echo "self-test: an error from our files in a stalled try was not reported"; ok=; }
   [ -n "$(problems "$d/notlogin" "$NOISE" 1)" ] || { echo "self-test: login-only noise was allowed outside login"; ok=; }
   [ -n "$(problems "$d/remove" "$NOISE" 1)" ] || { echo "self-test: BAD-REMOVE from our files was not reported"; ok=; }
   [ -n "$(problems "$d/hyphen" "$NOISE" 1)" ] || { echo "self-test: a CRITICAL of a hyphenated log domain was not reported"; ok=; }
@@ -156,7 +162,7 @@ for f in "${files[@]}"; do
   # Distinct problems: every gnome-shell CRITICAL/WARNING/JS ERROR record (with its stack) that is not known
   # Shell noise, plus any GLib source removed twice from our code (lib.js logs those as BAD-REMOVE).
   noise=$NOISE; [ "$n" = login ] && noise="$NOISE|$NOISE_LOGIN"
-  bad=$(problems "$log" "$noise" "$([ "$n" = login ] && echo 1)")
+  bad=$(every_problem "$log" "$noise" "$([ "$n" = login ] && echo 1)")
   [ -n "$bad" ] && { echo "    JS/GLib problems (not known Shell noise):"; echo "$bad" | sed 's/^/      /' | head -12; status=1; }
   [ -z "$sum" ] && { echo "    log tail:"; tail -8 "$log" | cut -c1-200 | sed 's/^/      /'; status=1; }
   [ "$fl" -gt 0 ] && status=1

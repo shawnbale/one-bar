@@ -2,6 +2,7 @@
 // stock panel's overview look; colours and font follow GNOME Settings live (all as the stock panel).
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
+import System from 'system';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
@@ -167,6 +168,39 @@ export const run = harness(async () => {
         }
         await disable();
         eq(box.x_align, Clutter.ActorAlign.START, 'disable from a horizontal bar: still its own');
+    });
+    await test('scale: only the first children One Bar centred go back to FILL (an own CENTER stays), also after the garbage collector ran; a non-actor in statusArea is harmless', async () => {
+        const {CENTER, FILL} = Clutter.ActorAlign, area = Main.panel.statusArea;
+        // (No variable keeps a box: after the garbage collector only a JS property on its wrapper can tell ours from the owner's.)
+        for (const [name, align] of [['fakeOwnCentre', CENTER], ['fakeStock', FILL]]) {
+            const b = new PanelMenu.Button(0.5, name);
+            b.add_child(new St.BoxLayout({x_align: align}));
+            Main.panel.addToStatusArea(name, b, 0, 'right');
+            defer(() => b.destroy());
+        }
+        area.fakeNotActor = {};
+        defer(() => delete area.fakeNotActor);
+        const aligns = () => [area.fakeOwnCentre.get_first_child().x_align, area.fakeStock.get_first_child().x_align];
+        for (const [pos, want] of [['left', [CENTER, CENTER]], ['bottom', [CENTER, FILL]], ['left', [CENTER, CENTER]]]) {
+            await fresh({position: pos});
+            for (let i = 0; i < 3; i++) {
+                System.gc();
+                await sleep(100);
+            }
+            eq(aligns(), want, `${pos}: the alignments`);
+        }
+        await disable();
+        eq(aligns(), [CENTER, FILL], 'disable from a vertical bar: ours FILL again, the own CENTER kept');
+    });
+    await test('scale: a clock writer that undoes the strip does not make One Bar loop', async () => {
+        const dm = Main.panel.statusArea.dateMenu, label = dm._clockDisplay;
+        defer(() => (label.text = dm._clock.clock));
+        await fresh({position: 'left'});
+        let n = 0;
+        const id = label.connect('notify::text', () => ++n < 1000 && !label.text.startsWith('\u2007') && (label.text = '\u2007' + label.text));   // (capped: a loop must not hang the test)
+        defer(() => label.disconnect(id));
+        label.text = 'a\u2007b';
+        ok(n < 100, `no ping-pong (${n} notify::text)`);
     });
     await test('scale: GNOME Settings changes made while One Bar runs reach the bar live, as they reach the stock panel: style, accent colour, font; also in the overview', async () => {
         const iface = interfaceSettings('color-scheme', 'accent-color', 'font-name');
