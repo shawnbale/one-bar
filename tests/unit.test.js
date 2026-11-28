@@ -133,15 +133,15 @@ export const run = harness(async () => {
 
     // ------------------------------------------------------------------ ClockBubble alone
     const clock = () => P().statusArea.dateMenu;
-    await test('ClockBubble: shows after 2 s of hover, live text, hides on unhover and calendar', async () => {
+    await test('ClockBubble: shows after 1.5 s of hover, live text, hides on unhover and calendar', async () => {
         const ui0 = uiKids(), b = new ClockBubble().build(St.Side.TOP);
         await move(900, 500);
         await move(...centre(clock()), 100);
         ok(clock().hover, 'pointer hovers the clock');
-        await sleep(1500);
-        ok(!b._popup.visible, 'not shown at 1.6 s');
+        await sleep(1000);
+        ok(!b._popup.visible, 'not shown at 1.1 s');
         await sleep(700);
-        ok(b._popup.visible, 'shown at 2.3 s');
+        ok(b._popup.visible, 'shown at 1.8 s');
         eq(b._label.text, clock()._clockDisplay.text);
         clock()._clockDisplay.text = 'LIVE 12:34';
         eq(b._label.text, 'LIVE 12:34', 'text stays live');
@@ -151,7 +151,7 @@ export const run = harness(async () => {
         await sleep(1000);
         await move(900, 500, 100);
         await move(...centre(clock()), 100);
-        await sleep(1500);
+        await sleep(1000);
         ok(!b._popup.visible, 'timer restarts from zero after a re-enter');
         clock().menu.open();
         await sleep(500);
@@ -240,7 +240,7 @@ export const run = harness(async () => {
         settings().set_int('thickness', 96);
         await sleep(500);
         eq(clear(E._tray._popup, btn), true, 'tray popup');
-        await move(...centre(clock), 2500);   // the bubble shows after 2 s of hover
+        await move(...centre(clock), 2500);   // the bubble shows after 1.5 s of hover
         ok(E._bubble._popup.visible, 'bubble open');
         settings().set_int('thickness', 48);
         await sleep(500);

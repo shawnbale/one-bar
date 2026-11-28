@@ -460,7 +460,7 @@ export const run = harness(async () => {
     });
 
     // ------------------------------------------------------------------ clock bubble
-    await test('clock bubble: after 2 s, on the inside, hides on unhover; none when switched off', async () => {
+    await test('clock bubble: after 1.5 s, on the inside, hides on unhover; none when switched off', async () => {
         for (const pos of POSITIONS) {
             const E = await fresh({position: pos}), clock = P().statusArea.dateMenu;
             await move(...centre(clock), 1000);

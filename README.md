@@ -2,7 +2,7 @@
 
 A GNOME Shell 50 and 51 extension that merges the top panel and the dock into one bar on any screen edge
 (top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings, ending in the power glyph]`.
-Optional auto-hide, an overflow tray for third-party indicators, and a clock bubble (hover the clock for 2 s).
+Optional auto-hide, an overflow tray for third-party indicators, and a clock bubble (hover the clock for 1.5 s).
 Tab moves focus through the whole bar, the Menu key opens its settings menu, Escape returns focus to the window; the top-left hot corner keeps working.
 - **Resize**: drag the bar's inner edge, or use the "Icon size" slider (the same setting, 32..128 px). Either way the bar
   follows live and the setting is written to dconf once, when the drag ends (the slider's arrow keys and scroll steps write once per step). App icons, the panel's own icons, the clock

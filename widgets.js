@@ -17,7 +17,7 @@ import St from 'gi://St';
 import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const HOVER_DELAY_MS = 2000;  // pointer must rest on the clock this long before the bubble shows
+const HOVER_DELAY_MS = 1500;  // pointer must rest on the clock this long before the bubble shows
 // Symbolic arrow per bar side, indexed by St.Side (TOP, RIGHT, BOTTOM, LEFT).
 const ARROW_ICONS = ['pan-down-symbolic', 'pan-start-symbolic', 'pan-up-symbolic', 'pan-end-symbolic'];
 // Shell-owned indicators that stay in the bar (privacy and accessibility indicators must stay visible).
