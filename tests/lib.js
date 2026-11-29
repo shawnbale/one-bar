@@ -11,6 +11,7 @@ import St from 'gi://St';
 
 import {Dash, DashIcon, DashItemContainer} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
@@ -353,6 +354,41 @@ export function addFake(box = 'right', keep = false) {
     if (!keep)
         defer(() => gone || b.destroy());
     return b;
+}
+
+// ---------------------------------------------------------------- the clock and its unread dot
+export const clock = () => Main.panel.statusArea.dateMenu, label = () => clock()._clockDisplay, dot = () => clock()._indicator;
+export const boxes = () => [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox];
+// The clock's row (spacer, text, dot), the theme's gap in it, and its spacer.
+export const row = () => clock().get_first_child(), gap = () => row().get_theme_node().get_length('spacing');
+export const pad = () => row().get_children().find(c => c.get_constraints().some(k => k.source === dot()));
+export const lines = () => label().clutter_text.get_layout().get_line_count();
+export const plain = () => ({width: rect(label())[2], height: rect(label())[3], lines: lines()});
+// Everything whose place along the bar must not depend on the dot.
+export const layout = () => [...boxes(), inst()._dash, clock()].map(a => rect(a).map(Math.round));
+// The panel's boxes take only their natural size along the bar.
+export function natural(vertical, msg) {
+    boxes().forEach((b, i) => {
+        const [, , w, h] = rect(b);
+        near(vertical ? h : w, (vertical ? b.get_preferred_height(w) : b.get_preferred_width(h))[1], 1, `${msg}: box ${i}`);
+    });
+}
+// A real notification; a low-urgency one shows no banner, only the dot. Destroyed when the test ends (and before: destroy()).
+export function notify(source = MessageTray.getSystemSource(), urgency = MessageTray.Urgency.LOW) {
+    const n = new MessageTray.Notification({source, title: 'Unread', body: 'text', urgency});
+    n.connect('destroy', () => (n.gone = true));
+    defer(() => n.gone || n.destroy());
+    source.addNotification(n);
+    return n;
+}
+// A fake indicator (its icon and an expanding label, in a row). Returns the indicator and the label.
+export function addExpanding(side) {
+    const b = addFake(side), text = new St.Label({text: 'abc', y_expand: true, y_align: Clutter.ActorAlign.CENTER});
+    const r = new St.BoxLayout(), [icon] = b.get_children();
+    b.remove_child(icon);
+    [icon, text].forEach(a => r.add_child(a));
+    b.add_child(r);
+    return [b, text];
 }
 
 // ---------------------------------------------------------------- state snapshots

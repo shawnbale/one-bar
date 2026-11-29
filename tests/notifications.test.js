@@ -4,32 +4,16 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
-import {harness, test, ok, eq, near, defer, fresh, disable, inst, sleep, rect, span, isVertical, snapshot, same,
-    setPref, showClockText, addFake, panel, POSITIONS, H, W} from './lib.js';
+import {harness, test, ok, eq, near, defer, fresh, disable, inst, sleep, rect, isVertical, snapshot, same, setPref, showClockText, panel,
+    clock, label, dot, boxes, gap, pad, lines, plain, layout, natural, notify, addExpanding, POSITIONS, H, W} from './lib.js';
 
-const clock = () => panel().statusArea.dateMenu, label = () => clock()._clockDisplay, dot = () => clock()._indicator;
-const boxes = () => [panel()._leftBox, panel()._centerBox, panel()._rightBox];
-const pad = () => clock().get_first_child().get_children().find(c => c.get_constraints().some(k => k.source === dot()));
-const gap = () => clock().get_first_child().get_theme_node().get_length('spacing');   // the theme's (2 px in Yaru), as stock
-const lines = () => label().clutter_text.get_layout().get_line_count();
-// Everything whose place along the bar must not depend on the dot.
-const layout = () => [...boxes(), inst()._dash, clock()].map(a => rect(a).map(Math.round));
-
-// A real notification that shows no banner (low urgency), as the dot needs; gone when the test ends.
 async function unread() {
-    const n = new MessageTray.Notification({source: MessageTray.getSystemSource(), title: 'Unread', body: 'text',
-        urgency: MessageTray.Urgency.LOW});
-    let alive = true;
-    n.connect('destroy', () => (alive = false));
+    const n = notify();
     n.clear = async () => {
-        alive && n.destroy();
+        n.gone || n.destroy();
         await sleep(600);
     };
-    defer(n.clear);
-    n.source.addNotification(n);
     await sleep(600);
     ok(dot().visible, 'the dot is shown');
     return n;
@@ -48,7 +32,6 @@ function readable(before, msg) {
     near(ch, th + h + gap(), 1, `${msg}: no empty spacer`);
     ok(th <= inst()._bar.height / 4 + 1, `${msg}: text at most a quarter of the bar`);
 }
-const plain = () => ({width: rect(label())[2], height: rect(label())[3], lines: lines()});
 
 export const run = harness(async () => {
     const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});   // (the shell's own memory backend; one for the whole file, so not put back)
@@ -153,22 +136,14 @@ export const run = harness(async () => {
         for (const side of ['left', 'center', 'right']) {
             await test(`${pos}, ${side} box: an indicator's expanding label that hides and shows takes only its own room`, async () => {
                 await fresh({position: pos, 'clock-bubble': false, 'overflow-tray': false});
-                const b = addFake(side), text = new St.Label({text: 'abc', y_expand: true, y_align: Clutter.ActorAlign.CENTER});
-                const row = new St.BoxLayout(), [icon] = b.get_children();
-                b.remove_child(icon);
-                row.add_child(icon);
-                row.add_child(text);
-                b.add_child(row);
+                const [b, text] = addExpanding(side);
                 await sleep(400);
                 for (const shown of [false, true]) {
                     text.visible = shown;
                     await sleep(400);
-                    for (const x of boxes()) {
-                        const [, , w, h] = rect(x), need = isVertical(pos) ? x.get_preferred_height(w)[1] : x.get_preferred_width(h)[1];
-                        near(isVertical(pos) ? h : w, need, 1, `label ${shown ? 'shown' : 'hidden'}, box ${boxes().indexOf(x)}`);
-                    }
-                    near(rect(b)[isVertical(pos) ? 2 : 3], 48, 1, 'the indicator across the bar');
+                    natural(isVertical(pos), `label ${shown ? 'shown' : 'hidden'}`);
                 }
+                near(rect(b)[isVertical(pos) ? 2 : 3], 48, 1, 'the indicator across the bar');
             });
         }
     }

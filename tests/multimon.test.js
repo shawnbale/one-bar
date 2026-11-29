@@ -2,9 +2,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
-import {harness, test, ok, eq, near, defer, fresh, inst, sleep, move, rclick, rect, pickAt, sliver, barBackground, POSITIONS, W}
+import {harness, test, ok, eq, defer, fresh, inst, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
     from './lib.js';
 
 const lm = Main.layoutManager;
@@ -181,30 +180,23 @@ export const run = harness(async () => {
         ok(!bad.length, bad.join('; '));
     });
     await test('the unread dot in a vertical bar on the second monitor and after the bar moves back and forth', async () => {
-        const second = global.backend.get_monitor_manager().get_monitors()[1].get_connector(), clock = Main.panel.statusArea.dateMenu;
-        const src = new MessageTray.Source({title: 'Dot', iconName: 'dialog-information-symbolic'});
-        Main.messageTray.add(src);
-        const n = new MessageTray.Notification({source: src, title: 'Unread', body: 'text', urgency: MessageTray.Urgency.LOW});
-        defer(() => src.destroy());
+        const second = global.backend.get_monitor_manager().get_monitors()[1].get_connector();
+        notify();
         for (const pos of ['left', 'right']) {
             await fresh({position: pos, monitor: second});
-            if (!clock._indicator.visible)
-                src.addNotification(n);
             await sleep(600);
-            ok(clock._indicator.visible, 'the dot shows');
+            ok(dot().visible, 'the dot shows');
             for (const mon of [second, '', second]) {
                 inst()._settings.set_string('monitor', mon);
                 await sleep(700);
-                const m = lm.monitors[mon ? 1 : 0], [bx, , bw] = rect(inst()._bar), [x, y, w, h] = rect(clock._indicator), [, ty, , th] = rect(clock._clockDisplay);
-                ok(bx >= m.x - 1 && bx + bw <= m.x + m.width + 1, `${pos}/${mon || 'primary'}: the bar is on its monitor`);
-                ok(w > 0 && x >= bx - 0.5 && x + w <= bx + bw + 0.5, `${pos}/${mon || 'primary'}: the dot is inside the bar`);
-                ok(y >= ty + th - 1 || y + h <= ty + 1, `${pos}/${mon || 'primary'}: the dot is clear of the text`);
+                const tag = `${pos}/${mon || 'primary'}`, m = lm.monitors[mon ? 1 : 0];
+                const [bx, , bw] = rect(inst()._bar), [x, y, w, h] = rect(dot()), [, ty, , th] = rect(label());
+                ok(bx >= m.x - 1 && bx + bw <= m.x + m.width + 1, `${tag}: the bar is on its monitor`);
+                ok(w > 0 && x >= bx - 0.5 && x + w <= bx + bw + 0.5, `${tag}: the dot is inside the bar`);
+                ok(y >= ty + th - 1 || y + h <= ty + 1, `${tag}: the dot is clear of the text`);
                 const q = rect(Main.panel.statusArea.quickSettings);
-                ok(q[1] + q[3] <= m.y + m.height + 0.5, `${pos}/${mon || 'primary'}: quick settings on the monitor`);
-                for (const b of [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox]) {
-                    const [, , bw2, bh] = rect(b);
-                    near(bh, b.get_preferred_height(bw2)[1], 1, `${pos}/${mon || 'primary'}: box natural height`);
-                }
+                ok(q[1] + q[3] <= m.y + m.height + 0.5, `${tag}: quick settings on the monitor`);
+                natural(true, tag);
             }
         }
     });
