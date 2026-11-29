@@ -8,7 +8,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {harness, test, ok, eq, defer, fresh, disable, inst, sleep, rect, setPref, prefs, click, pressKey, closeMenu, showMenu, snapshot, same,
-    clientWindow, addIndicator, notify, look, label, dot, parkPointer, POSITIONS} from './lib.js';
+    clientWindow, interfaceSettings, addIndicator, notify, look, label, dot, parkPointer, POSITIONS} from './lib.js';
 
 const RED = '#e01b24', BLUE = 'rgb(26,95,180)', BLUE_HEX = '#1a5fb4ff', RED_HEX = '#e01b24ff';
 const area = () => Main.panel.statusArea;
@@ -254,7 +254,7 @@ export const run = harness(async () => {
     }
     await test('with a color chosen, the rest still follows GNOME Settings live', async () => {
         const E = await fresh({position: 'left', 'panel-color': BLUE}), before = fg(label());
-        const {interfaceSettings} = await import('./lib.js'), iface = interfaceSettings('color-scheme');
+        const iface = interfaceSettings('color-scheme');
         iface.set_string('color-scheme', 'prefer-light');
         await sleep(1500);
         const light = fg(label());

@@ -13,6 +13,6 @@ const color = new Gdk.RGBA();
 color.parse(initial);
 try {
     print((await new Gtk.ColorDialog({title, with_alpha: alpha === 'alpha'}).choose_rgba(null, color, null)).to_string());
-} catch (e) {
-    // cancelled
+} catch {
+    // cancelled (or failed: either way no color)
 }

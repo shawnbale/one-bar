@@ -18,7 +18,7 @@ Tab moves focus through the whole bar, the Menu key opens its settings menu, Esc
 - **Colors**: the two color items open GTK's own color picker (a small `gjs` helper, `color-picker.js`, needs `gjs` with GTK 4 and libadwaita on the PATH;
   Panel color offers transparency). The panel color is the bar's background; the font/system icons color reaches the clock, the quick-settings,
   tray and third-party symbolic icons, the power glyph, Show Apps, the unread dot, and the workspace and running-app dots. App icons,
-  popups and menus keep their own colors; while a font color is set, the privacy indicators are orange (`#ff7800`) and the screen-recording/sharing buttons keep
+  popups and menus keep their own colors; while a font color is set, the privacy indicators are orange (`#ff7800`; stock Yaru shows them white) and the screen-recording/sharing buttons keep
   the theme's red and orange with a light text (`#fafafb`), whatever the theme's shades are. The theme's white highlight of a hovered or
   focused button is not adapted: it hardly shows on a light panel color. In the overview the bar has the
   theme's look; "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again.

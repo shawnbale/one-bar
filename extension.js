@@ -33,7 +33,8 @@
 //     vertical and the spacer, the child constrained to the dot's size, is hidden; both go back; the clock is re-measured when the
 //     dot shows, hides or gets a new icon texture);
 //   statusArea.activities' first child (the workspace dots: orientation, and each child's _dot, whose background takes the font
-//     color as an inline style put in front of its own, kept in a JS property `_oneBarStyle`; skipped if another extension removed it);
+//     color as an inline style put in front of its own, remembered in a JS property
+//     `_oneBarStyle`, which stays, empty, after disable(); skipped if another extension removed it);
 //   every statusArea button's first child (x_align: FILL, the stock value, becomes CENTER in a vertical bar so each indicator's
 //     glyph is centred, and goes back; any other value, and the clock's and Activities' children, are left alone; the child we
 //     centred carries a JS property `_oneBarCentred`, so an own CENTER stays);
@@ -54,8 +55,8 @@
 //   our Dash's _dashContainer / _box / _showAppsIcon (moved next to Activities; orientation, min_height_set) /
 //     _separator / _maxWidth / iconSize / _showLabelTimeoutId / _resetHoverTimeoutId (cancelled in our undo: the stock
 //     Dash leaks them when destroyed) / _endItemDrag() (called in our undo: a Dash destroyed mid-drag would keep its
-//     DND drag monitor), plus _box's children's _menu, _dot (the running dot, colored like
-//     the workspace dots) and _delegate.icon (BaseIcon: .icon, .setIconSize);
+//     DND drag monitor), plus _box's children's _menu, their .child's _dot (the running dot,
+//     colored like the workspace dots) and _delegate.icon (BaseIcon: .icon, .setIconSize);
 //   the stock Dash registering itself as a focus group (we remove it, so Tab moves through the whole bar);
 //   DashIcon._menu / ._popupMenuSide and Dash._dragPlaceholder / ._separator, with the methods patched
 //     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize,
@@ -63,6 +64,8 @@
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
 //   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
+//   the theme's style classes .panel-button, .clock, .system-status-icon, .privacy-indicator, .screen-recording-indicator and
+//     .screen-sharing-indicator (stylesheet.css: the font color);
 //   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
 // Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
 // longer uses them itself, so they are the likeliest GNOME 52 break; they still work on 50 and 51.
@@ -436,6 +439,20 @@ export default class OneBar extends Extension {
         menu.actor.hide();
     }
 
+    // GTK's color dialog in a helper process, starting from the chosen color, else the theme's. One at a time. Its result is dropped
+    // when it comes after disable() or a newer choice, and when it is no color (cancelled: it prints nothing).
+    _pick(key, title) {
+        this._picker?.force_exit();
+        const panel = key === 'panel-color', theme = panel ? this._bar.get_theme_node().get_background_color()
+            : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
+        const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
+            cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
+        picker.communicate_utf8_async(null, null, (_picker, res) => {
+            const color = cssColor(picker.communicate_utf8_finish(res)[1].trim());
+            this._picker === picker && color && this._settings.set_string(key, color);
+        });
+    }
+
     // The bar's thickness in logical px: an edge or slider drag's in-progress value, else the stored one.
     _thickness() {
         return this._liveThickness ?? this._settings.get_int('thickness');
@@ -557,43 +574,8 @@ export default class OneBar extends Extension {
         container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
     }
 
-    // The bar's style class and inline style (the font size: the theme sizes its panel and icons in em, so thickness/PANEL_EM scales
-    // them all; and the chosen colors, none in the overview, which has the theme's look), and the style of what the stylesheet cannot
-    // color: the workspace and running dots, whose color is a background. Each is one write of the final value.
-    _paint(colored = true) {
-        const [panel, text] = Object.keys(COLORS).map(key =>
-            colored && !this._bar.has_style_pseudo_class('overview') ? cssColor(this._settings.get_string(key)) : '');
-        this._bar.style_class = [this._vertical && 'one-bar-vertical', text && 'one-bar-text'].filter(Boolean).join(' ');
-        this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;${panel && `background-color: ${panel};`}${text && `color: ${text};`}`;
-        [...Main.panel.statusArea.activities?.get_first_child()?.get_children() ?? [], ...this._dash?._box.get_children().map(c => c.child) ?? []]
-            .forEach(a => a?._dot && this._stamp(a._dot, text && `background-color: ${text};`));
-    }
-
-    // Inline style `css` ('': none) in front of the actor's own. Only what was put there is taken out again, so a style
-    // another extension gave the actor stays.
-    _stamp(a, css) {
-        const own = (a.style ?? '').replace(a._oneBarStyle ?? '', '');
-        a._oneBarStyle = css;
-        a.style = css + own || null;
-    }
-
-    // GTK's color dialog in a helper process, starting from the chosen color, else the theme's. One at a time. Its result is dropped
-    // when it comes after disable() or a newer choice, and when it is no color (cancelled: it prints nothing).
-    _pick(key, title) {
-        this._picker?.force_exit();
-        const panel = key === 'panel-color', theme = panel ? this._bar.get_theme_node().get_background_color()
-            : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
-        const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
-            cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
-        picker.communicate_utf8_async(null, null, (_picker, res) => {
-            const color = cssColor(picker.communicate_utf8_finish(res)[1].trim());
-            if (this._picker === picker && color)
-                this._settings.set_string(key, color);
-        });
-    }
-
-    // The clock's text and size: the text wrapped and shortened, the dot below it, the height. Only measures and sizes the clock (no
-    // style of the bar), so the unread dot's texture swap can run it.
+    // The clock's text and size: the text wrapped and shortened, the dot below it, the height. Writes no style, so it can run
+    // from the unread dot's texture swap.
     _fitClock() {
         const vertical = this._vertical, clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
         // The clock's dot goes below its text in a vertical bar; the spacer that balances it in a horizontal one is hidden there
@@ -625,6 +607,26 @@ export default class OneBar extends Extension {
         const [need, total] = vertical ? [label, row].map(a => a.get_preferred_height(this._bar.width - 2 * clock._minHPadding)[1]) : [];
         clock.set_height(vertical ? total - Math.max(need - this._bar.height / 4, 0) : -1);
         text.ellipsize = vertical && need <= this._bar.height / 4 ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
+    }
+
+    // The bar's style class and inline style (the font size: the theme sizes its panel and icons in em, so thickness/PANEL_EM scales
+    // them all; and the chosen colors, none in the overview, which has the theme's look), and the style of what the stylesheet cannot
+    // color: the workspace and running dots, whose color is a background. Each is one write of the final value.
+    _paint(colored = true) {
+        const [panel, text] = ['panel-color', 'text-color'].map(key =>
+            colored && !this._bar.has_style_pseudo_class('overview') ? cssColor(this._settings.get_string(key)) : '');
+        this._bar.style_class = [this._vertical && 'one-bar-vertical', text && 'one-bar-text'].filter(Boolean).join(' ');
+        this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;${panel && `background-color: ${panel};`}${text && `color: ${text};`}`;
+        [...Main.panel.statusArea.activities?.get_first_child()?.get_children() ?? [], ...this._dash?._box.get_children().map(c => c.child) ?? []]
+            .forEach(a => a?._dot && this._stamp(a._dot, text && `background-color: ${text};`));
+    }
+
+    // Inline style `css` ('': none) in front of the actor's own. Only what was put there (the first occurrence:
+    // it is in front) is taken out again, so a style another extension gave the actor stays.
+    _stamp(a, css) {
+        const own = (a.style ?? '').replace(a._oneBarStyle ?? '', '');
+        a._oneBarStyle = css;
+        a.style = css + own || null;
     }
 
     // A vertical bar centres each indicator's content (an icon box packed to its natural width: filling the button's width would
