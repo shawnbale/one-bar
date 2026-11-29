@@ -22,7 +22,8 @@ export const run = harness(async () => {
     await test('enable puts the bar in place of the panel; disable gives the panel back', async () => {
         const E = await fresh();
         ok(P().get_parent() === null, 'Main.panel is off the stage');
-        eq(E._bar.get_children().map(a => a.name), ['panelLeft', null, 'dash', 'panelCenter', 'panelRight']);
+        eq(E._bar.get_children().map(a => a.name ?? a.get_first_child().name), [   // (the panel's boxes are in wrappers)
+            'panelLeft', null, 'dash', 'panelCenter', 'panelRight']);
         eq(E._bar.name, 'panel');
         ok(Main.layoutManager._trackedActors.some(a => a.actor === E._bar), 'bar tracked as chrome');
         await disable();

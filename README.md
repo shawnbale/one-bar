@@ -10,6 +10,8 @@ Tab moves focus through the whole bar, the Menu key opens its settings menu, Esc
 - **Clock**: in a vertical bar the clock wraps between words, and inside a word too wide for the bar (with seconds shown,
   the time breaks after its last colon, e.g. `21:41:` / `09`), taking at most a quarter of the bar's length. A clock text
   too long for the bar (e.g. from a clock extension) ends in "…", horizontally too.
+  The unread-notification dot goes below the text, centred, and the clock takes only the text and one dot; horizontally it sits beside
+  the text as in the stock panel. The panel's three boxes always take only the room their icons need, whatever an indicator does.
 - **Settings**: right-click the empty bar, or press the Menu key while the bar has focus (there is no prefs window): "Minimize all windows" (every normal window of the
   active workspace that can be minimized, fullscreen ones too), Position, "Show on" (primary display or a chosen active monitor),
   Icon size, Auto-hide, Overflow tray, Clock bubble on hover. Vertical bars reorder app icons by drag.
