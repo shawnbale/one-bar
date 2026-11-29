@@ -28,8 +28,10 @@
 /* widgets */
 .one-bar-clock-bubble { font-size: 28pt; font-weight: bold; padding: 6px 18px; }
 
-/* With a font/system icons color chosen, the bar has this class and an inline `color`: the buttons, which the theme colors
-   themselves, take it. The recording and sharing buttons keep a light text on their red and orange (the theme's own color cannot be
-   named here: St's CSS has no :not(), and this sheet's rules win over the theme's). */
+/* With a font/system icons color chosen, the bar has this class and an inline `color`: what the theme colors itself takes it (Yaru
+   forces its icons' color: !important). The warnings keep theirs: St's CSS has no :not(), and cannot name the theme's own color, which
+   these rules replace, so it is Adwaita's. */
 #panel.one-bar-text .panel-button, #panel.one-bar-text .panel-button .clock { color: inherit; }
+#panel.one-bar-text .system-status-icon { color: inherit !important; }
+#panel.one-bar-text .privacy-indicator { color: #ff7800 !important; }
 #panel.one-bar-text .screen-recording-indicator, #panel.one-bar-text .screen-sharing-indicator { color: #fafafb; }
