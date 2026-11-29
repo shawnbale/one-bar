@@ -20,13 +20,15 @@ Tab moves focus through the whole bar, the Menu key opens its settings menu, Esc
   tray and third-party symbolic icons, the power glyph, Show Apps, the unread dot, and the workspace and running-app dots. App icons,
   popups and menus keep their own colors; while a font color is set, the privacy indicators are orange (`#ff7800`; stock Yaru shows them white) and the screen-recording/sharing buttons keep
   the theme's red and orange with a light text (`#fafafb`), whatever the theme's shades are. The theme's white highlight of a hovered or
-  focused button is not adapted: it hardly shows on a light panel color. In the overview the bar has the
+  focused button is not adapted: it hardly shows on a light panel color, nor do the orange privacy
+  indicators on an orange one. In the overview the bar has the
   theme's look; "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again.
 
 ## Install
 1. Clone, symlink or copy this directory to `~/.local/share/gnome-shell/extensions/one-bar@user.local`, e.g.
    `git clone https://github.com/shawnbale/one-bar ~/.local/share/gnome-shell/extensions/one-bar@user.local`.
-2. `glib-compile-schemas schemas/` inside it.
+2. `glib-compile-schemas schemas/` inside it, again after every update (the compiled file is not in git; with one that lacks a new setting
+   One Bar does not start, and the stock panel stays).
 3. Log out and in again on Wayland (new extensions are found at login), then `gnome-extensions enable one-bar@user.local`.
 
 Disable Ubuntu Dock / Dash-to-Dock while using it (a second dock). Package: `gnome-extensions pack --extra-source=widgets.js --extra-source=color-picker.js -f .` (a plain `pack` omits both), then
