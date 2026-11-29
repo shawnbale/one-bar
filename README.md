@@ -1,4 +1,4 @@
-# One Bar
+# one-bar
 
 A GNOME Shell 50 and 51 extension that merges the top panel and the dock into one bar on any screen edge
 (top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings, ending in the power glyph]`.
@@ -34,7 +34,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`:
   installed on the shared classes but acting only on our own dash; removed on disable (the stock Dash's two label timers are cancelled
   then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another extension
-  that patched the same methods after One Bar loses that patch when One Bar is disabled, until it is re-enabled itself.
+  that patched the same methods after one-bar loses that patch when one-bar is disabled, until it is re-enabled itself.
 - The stock hot corners get their barrier size from us (the emptied `panelBox` would make it 0 px); Ctrl+Alt+Tab's
   "Top Bar" entry is retargeted to the bar. Both are restored on disable.
 - The bar's font size is set from the thickness (thickness / 2.2 px: the theme's panel is 2.2em tall), so the theme's
@@ -66,7 +66,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   frame is in `extension.js` or `widgets.js` always fails it. `tests/run.sh --self-test` checks that log filter alone.
   If the GNOME major of the Shell under test is not in `metadata.json`'s `shell-version` (a rolling VM reaching 52), `run.sh`
   prints a note first: the extension will not load there.
-- `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with One Bar already enabled (`login.keyfile`), like a real login;
+- `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with one-bar already enabled (`login.keyfile`), like a real login;
   `multimon.test.js` adds a second monitor; `tests/run.sh screenshots` also writes screenshots of every layout.
   Tests that need something the machine lacks print `SKIP` with the reason: without the Yaru icon theme (Fedora) the Yaru battery-glyph
   test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`. On a host with the ubuntu
@@ -82,7 +82,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   | `opensuse` | openSUSE Tumbleweed | 51.1 | 2254 | `openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2`: `.sha256` signed by the openSUSE Project Signing Key |
   | `arch` | Arch Linux | 51.1 | 2255 | `Arch-Linux-x86_64-cloudimg-<date>.qcow2`: `.SHA256` signed by the arch-boxes key |
 
-  Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which One Bar does not support. `tests/vm.sh create` sets a VM up once
+  Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which one-bar does not support. `tests/vm.sh create` sets a VM up once
   (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
   that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once; logs and screenshots come back to
   `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run|stop|update` does that for every VM in turn.
@@ -91,13 +91,13 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   and `ssh` are there too; `tests/vm.sh` alone prints the usage). Each VM has network access (QEMU user
   networking: guests reach the Internet, the LAN and the host's loopback services through NAT; only SSH is forwarded in) and an
   output-only Intel HDA sound card: silent in test runs, played through the host's PipeWire in `desktop` (no capture device).
-- To try One Bar by hand on GNOME 51: `ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs
-  this tree's One Bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
+- To try one-bar by hand on GNOME 51: `ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs
+  this tree's one-bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
   `onebar` in automatically (the account has no password; the lock screen is off). `tests/vm.sh stop` (or closing the
   window) ends it; `run`, `update` and `desktop` refuse to start while any VM's desktop is open. SSH in with `tests/vm.sh ssh`.
 - GNOME 51's headless startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell
   after 90 s without a started script and restarts the file (at most twice; the stalled log is kept as `log.tryN`), and says
-  so. `login.test.js` is restarted only once: One Bar is enabled during that startup, so a stall caused by it
+  so. `login.test.js` is restarted only once: one-bar is enabled during that startup, so a stall caused by it
   would come back, and two stalls in a row fail the run.
 
 ## License

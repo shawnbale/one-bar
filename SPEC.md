@@ -1,4 +1,4 @@
-# One Bar — specification
+# one-bar — specification
 
 > **Status: original design document.** The shipped code differs in places: disable() is an undo stack
 > (`_do(change, undo)`) instead of a hand-ordered teardown; the thickness is the `thickness` setting; the
