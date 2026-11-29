@@ -23,10 +23,10 @@ export const run = harness(async () => {
     const schema = Gio.SettingsSchemaSource.new_from_directory(`${ext().path}/schemas`,
         Gio.SettingsSchemaSource.get_default(), false).lookup('org.gnome.shell.extensions.one-bar', false);
     await test('schema: keys, types and defaults', () => {
-        eq(schema.list_keys().sort(), ['auto-hide', 'clock-bubble', 'monitor', 'overflow-tray', 'position', 'thickness']);
+        eq(schema.list_keys().sort(), ['auto-hide', 'clock-bubble', 'monitor', 'overflow-tray', 'panel-color', 'position', 'text-color', 'thickness']);
         const dflt = k => schema.get_key(k).get_default_value().deep_unpack();
-        eq(['position', 'auto-hide', 'overflow-tray', 'clock-bubble', 'thickness', 'monitor'].map(dflt),
-            ['left', false, true, true, 48, '']);
+        eq(['position', 'auto-hide', 'overflow-tray', 'clock-bubble', 'thickness', 'monitor', 'panel-color', 'text-color'].map(dflt),
+            ['left', false, true, true, 48, '', '', '']);
         eq(schema.get_key('thickness').get_value_type().dup_string(), 'i');
     });
     await test('schema: thickness range is 32..128 (extension.js clamps to the same)', () => {

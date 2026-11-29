@@ -14,7 +14,13 @@ Tab moves focus through the whole bar, the Menu key opens its settings menu, Esc
   the text as in the stock panel. The panel's three boxes always take only the room their icons need, whatever an indicator does.
 - **Settings**: right-click the empty bar, or press the Menu key while the bar has focus (there is no prefs window): "Minimize all windows" (every normal window of the
   active workspace that can be minimized, fullscreen ones too), Position, "Show on" (primary display or a chosen active monitor),
-  Icon size, Auto-hide, Overflow tray, Clock bubble on hover. Vertical bars reorder app icons by drag.
+  Icon size, Auto-hide, Overflow tray, Clock bubble on hover, then "Panel color", "Font/system icons color" and "Reset colors". Vertical bars reorder app icons by drag.
+- **Colors**: the two color items open GTK's own color picker (a small `gjs` helper, `color-picker.js`, needs `gjs` with GTK 4 and libadwaita on the PATH;
+  Panel color offers transparency). The panel color is the bar's background; the font/system icons color reaches the clock, the quick-settings,
+  tray and third-party symbolic icons, the power glyph, Show Apps, the unread dot, and the workspace and running-app dots. App icons,
+  popups and menus keep their own colors, the privacy indicators the theme's, and the screen-recording/sharing buttons the theme's red and orange with a
+  light text (`#fafafb`, whatever the theme's is). In the overview the bar has the
+  theme's look; "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again.
 
 ## Install
 1. Clone, symlink or copy this directory to `~/.local/share/gnome-shell/extensions/one-bar@user.local`, e.g.
@@ -22,14 +28,15 @@ Tab moves focus through the whole bar, the Menu key opens its settings menu, Esc
 2. `glib-compile-schemas schemas/` inside it.
 3. Log out and in again on Wayland (new extensions are found at login), then `gnome-extensions enable one-bar@user.local`.
 
-Disable Ubuntu Dock / Dash-to-Dock while using it (a second dock). Package: `gnome-extensions pack --extra-source=widgets.js -f .` (a plain `pack` omits `widgets.js`), then
+Disable Ubuntu Dock / Dash-to-Dock while using it (a second dock). Package: `gnome-extensions pack --extra-source=widgets.js --extra-source=color-picker.js -f .` (a plain `pack` omits both), then
 `gnome-extensions install --force one-bar@user.local.shell-extension.zip` and log in again.
 Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, optionally
 `dconf reset -f /org/gnome/shell/extensions/one-bar/`.
 
 ## What it touches
-- The extension itself writes only its own GSettings (`org.gnome.shell.extensions.one-bar`); no network,
-  no subprocesses, no files. The reused stock Dash still writes `org.gnome.shell favorite-apps` when you
+- The extension itself writes only its own GSettings (`org.gnome.shell.extensions.one-bar`); no network, no files, and
+  one subprocess: `gjs -m color-picker.js`, started when a color item is chosen (one at a time; killed by a second choice and by `disable()`,
+  and a result arriving after either is dropped; cancelling changes nothing). The reused stock Dash still writes `org.gnome.shell favorite-apps` when you
   pin, unpin or reorder icons, and the stock app grid then rewrites `org.gnome.shell app-picker-layout`.
 - Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50", "51"]`; one codebase, no version checks: it feature-detects).
 - `InjectionManager` patches of `DashIcon.popupMenu`, `Dash.handleDragOver` (vertical reordering), `Dash._adjustIconSize`
@@ -39,6 +46,10 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   that patched the same methods after One Bar loses that patch when One Bar is disabled, until it is re-enabled itself.
 - The stock hot corners get their barrier size from us (the emptied `panelBox` would make it 0 px); Ctrl+Alt+Tab's
   "Top Bar" entry is retargeted to the bar. Both are restored on disable.
+- The colors are an inline `color` and `background-color` on the bar (and a class that makes the buttons inherit it), none in the overview;
+  what CSS cannot reach (the workspace and running dots' background) gets an inline style put
+  in front of the dot's own and taken out again, so nothing else on it is touched. Colors are written as `rgba()`, since St drops 8-digit hex;
+  a value that is no color counts as empty.
 - The bar's font size is set from the thickness (thickness / 2.2 px: the theme's panel is 2.2em tall), so the theme's
   em-sized icons, dots and clock scale with it. AppIndicator icons keep the Ubuntu AppIndicators extension's own icon-size setting.
 - The power glyph always ends the quick-settings group. With a battery, the stock system indicator leads the group and an
@@ -58,7 +69,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   change runs, so a change that throws halfway is undone too.
 
 ## Files and tests
-- `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `schemas/`: the six settings. `SPEC.md`: the original design (partly historical).
+- `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `color-picker.js`: the picker helper. `schemas/`: the eight settings. `SPEC.md`: the original design (partly historical).
 - `bash tests/run.sh [-v] [filter]` runs against the GNOME Shell installed on the host (50 on the development machine; the
   total line prints its version). It runs each `tests/*.test.js` in its own isolated headless gnome-shell (private
   runtime dir and D-Bus session, in-memory GSettings; the live session is never touched). `filter` is a file-name
