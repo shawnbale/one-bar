@@ -7,7 +7,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {harness, test, ok, eq, near, defer, fresh, disable, enable, ext, inst, sleep, rect, centre, isVertical, snapshot, same, setPref,
     addFake, panel, click, move, parkPointer, pressKey, closeMenu, liveHandlers, liveSources, visiblePx, sliver, clock, label, dot, boxes,
-    row, gap, pad, lines, plain, layout, natural, notify, addExpanding, POSITIONS, H, W}
+    row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, POSITIONS, H, W}
     from './lib.js';
 
 const mkSource = title => {
@@ -57,6 +57,7 @@ export const run = harness(async () => {
         const s = mkSource('First');
         notify(s);
         await sleep(60);
+        await relaidOut(clock());
         ok(dot().visible, 'dot shown');
         const [, , , ch] = rect(clock()), [, , , th] = rect(label()), [, , , h] = rect(dot());
         near(ch, th + h + gap(), 1, 'clock = text + dot + gap, at once');
@@ -98,6 +99,7 @@ export const run = harness(async () => {
             await sleep(500);
             const n2 = notify(mkSource(`Thick${thickness}`));
             await sleep(80);
+            await relaidOut(clock());
             ok(dot().visible, 'dot shown');
             const [, , , ch] = rect(clock()), [, , , th] = rect(label()), [, , , h] = rect(dot());
             near(ch, th + h + gap(), 1, `${thickness}: clock = text + dot + gap, at once`);

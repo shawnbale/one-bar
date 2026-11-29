@@ -364,6 +364,11 @@ export const row = () => clock().get_first_child(), gap = () => row().get_theme_
 export const pad = () => row().get_children().find(c => c.get_constraints().some(k => k.source === dot()));
 export const lines = () => label().clutter_text.get_layout().get_line_count();
 export const plain = () => ({width: rect(label())[2], height: rect(label())[3], lines: lines()});
+// Until a relayout runs, an actor's size reads as its preferred size, which for the clock includes its 10 px margin: wait for it.
+export async function relaidOut(a) {
+    for (let i = 0; i < 50 && !a.has_allocation(); i++)
+        await sleep(20);
+}
 // Everything whose place along the bar must not depend on the dot.
 export const layout = () => [...boxes(), inst()._dash, clock()].map(a => rect(a).map(Math.round));
 // The panel's boxes take only their natural size along the bar.
