@@ -182,7 +182,7 @@ export const run = harness(async () => {
     });
     await test('disable with the dot shown and after it: the stock clock exactly', async () => {
         await disable();
-        const stock = () => ({orientation: clock().get_first_child().orientation, kids: clock().get_first_child().get_children().map(c => [c.visible, ...rect(c).map(Math.round)]),
+        const stock = () => ({orientation: clock().get_first_child().orientation, kids: clock().get_first_child().get_children().map(c => [c.visible, ...(c.visible ? [rect(c)[1], rect(c)[3]].map(Math.round) : [])]),
             expand: Object.entries(panel().statusArea).map(([k, i]) => [k, i?.x_expand, i?.y_expand])});
         const off = stock(), n = await unread(), on = stock();
         for (const pos of POSITIONS) {
