@@ -239,7 +239,8 @@ export const run = harness(async () => {
             ok(E._menu.isOpen, `open ${pos}`);
             eq(E._menu.actor._arrowSide, side(pos), `arrow ${pos}`);
             ok(onInside(pos, rect(E._menu.actor), rect(E._bar)), `menu on the inside ${pos}`);
-            eq(E._menu._getMenuItems().map(i => i.label.text).filter(Boolean), ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover']);
+            eq(E._menu._getMenuItems().map(i => i.label.text).filter(Boolean), ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover',
+                'Panel color', 'Font/system icons color', 'Reset colors']);
             positionRow(E).menu.open();
             await sleep(300);
             const checked = Object.entries(E._positionItems).filter(([, i]) => i._ornament === PopupMenu.Ornament.CHECK);

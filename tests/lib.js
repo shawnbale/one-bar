@@ -156,7 +156,7 @@ export const showMenu = menu => menu.open(noAnimation(menu));
 export const closeMenu = menu => menu.close(noAnimation(menu));
 
 // The tests' baseline, not the schema's defaults (position: the schema says left; most tests were written for a bottom bar).
-const DEFAULTS = {position: 'bottom', 'auto-hide': false, 'overflow-tray': true, 'clock-bubble': true, thickness: 48, monitor: ''};
+const DEFAULTS = {position: 'bottom', 'auto-hide': false, 'overflow-tray': true, 'clock-bubble': true, thickness: 48, monitor: '', 'panel-color': '', 'text-color': ''};
 let prefsObj;
 // The extension's settings, as a separate Gio.Settings object (same memory backend).
 export function prefs() {
