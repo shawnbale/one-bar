@@ -2,7 +2,8 @@
 // Settings live in the bar's right-click menu (or the Menu key while the bar has focus); there is no prefs window.
 //
 // How: the stock Main.panel is taken off the stage, its three boxes (left, center, right) are
-// reparented into our own St.BoxLayout around a stock Dash, and disable() puts everything back.
+// reparented into our own St.BoxLayout around a stock Dash, each box inside a wrapper of ours that never expands (so that wrapper is
+// then the box's parent), and disable() puts everything back.
 // The extension itself executes, fetches and writes nothing except its own GSettings
 // (org.gnome.shell.extensions.one-bar). The reused stock Dash still writes org.gnome.shell favorite-apps
 // when the user pins, unpins or reorders icons (and the stock app grid then rewrites app-picker-layout).
@@ -25,8 +26,11 @@
 //   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry's root and proxy to our bar);
 //   statusArea.dateMenu._clock (its WallClock: the stock clock text, put back when the bar turns horizontal; in a vertical bar the
 //     label shows it without the 12-hour figure-space pad);
-//   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, at most a
+//   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, its text at most a
 //     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
+//   statusArea.dateMenu._indicator (the unread dot: in a vertical bar the clock's first child, the row of spacer, text and dot, turns
+//     vertical and the spacer, the child constrained to the dot's size, is hidden; both go back; the clock is re-measured when the
+//     dot shows, hides or gets a new icon texture);
 //   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
 //   every statusArea button's first child (x_align: FILL, the stock value, becomes CENTER in a vertical bar so each indicator's
 //     glyph is centred, and goes back; any other value, and the clock's and Activities' children, are left alone; the child we
@@ -133,9 +137,13 @@ export default class OneBar extends Extension {
                 Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(Main.layoutManager.panelBox.height));
             });
             // Activities (in the left box), then Show Apps (taken out of the dash; it dies with the bar), then the icons.
-            this._do(() => [this._boxes[0], this._dash._showAppsIcon, this._dash, this._boxes[1], this._boxes[2]]
-                    .forEach(a => reparent(a, this._bar)),
-                () => this._boxes.forEach(b => reparent(b, panel)));
+            // Each panel box sits in a wrapper of ours that never expands: the stock boxes' expand flags are computed from their
+            // children (and change when an indicator's expanding child shows or hides), so a box could take the bar's free room.
+            // A flag given to the constructor, even false, is not computed.
+            const wraps = this._wraps = this._boxes.map(() => new St.BoxLayout({x_expand: false, y_expand: false}));
+            this._do(() => (this._boxes.forEach((b, i) => reparent(b, wraps[i])),
+                    [wraps[0], this._dash._showAppsIcon, this._dash, wraps[1], wraps[2]].forEach(a => reparent(a, this._bar))),
+                () => this._boxes.forEach(b => reparent(b, panel)));   // (the wrappers die with the bar)
             // The overview has its own stock dash: take it out of the layout. Another extension can bring it
             // back (Ubuntu Dock's disable() shows it again), so every extension state change hides it again.
             // (With Ubuntu Dock enabled, Main.overview.dash is the dock's own dash: leave that one alone.)
@@ -198,7 +206,12 @@ export default class OneBar extends Extension {
             // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
             this._on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
             // A wrapped (vertical) clock changes height when its text does (format settings).
-            this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', () => this._vertical && this._setOrientation(true));
+            const remeasure = () => this._vertical && this._setOrientation(true);
+            this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', remeasure);
+            // So does the unread dot below it. (The stock spacer's binding is connected in dateMenu.js's constructor, so it
+            // has run by then. After a scale change the dot has its new size once its texture, a child, is replaced; notify::height
+            // would come during allocation, and Clutter warns.)
+            this._on(panel.statusArea.dateMenu._indicator, 'notify::visible', remeasure, 'child-added', remeasure);
             this._on(this._bar, 'key-press-event', (_bar, e) => {
                 if (e.get_key_symbol() !== Clutter.KEY_Escape)
                     return Clutter.EVENT_PROPAGATE;
@@ -502,12 +515,16 @@ export default class OneBar extends Extension {
     _setOrientation(vertical) {
         const o = vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
         const {FILL, START} = Clutter.ActorAlign, {_dashContainer: container, _box: box} = this._dash;
-        const clock = Main.panel.statusArea.dateMenu, text = clock._clockDisplay.clutter_text;
+        const clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
         const indicators = Main.panel.statusArea.quickSettings._indicators;   // each indicator's own icons stack too (e.g. Wi-Fi + VPN)
-        for (const a of [this._bar, ...this._boxes, container, box.layout_manager, indicators,
-            ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child()])
-            a && (a.orientation = o);   // another extension may have destroyed or emptied Activities
+        for (const a of [this._bar, ...this._boxes, ...this._wraps, container, box.layout_manager, indicators,
+            ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child(), row])
+            a && (a.orientation = o);   // another extension may have destroyed or emptied Activities, or emptied the clock
         this._bar.style_class = vertical ? 'one-bar-vertical' : '';
+        // The clock's dot goes below its text in a vertical bar; the spacer that balances it in a horizontal one is hidden there
+        // (and then has the dot's visibility again, as the stock binding sets it).
+        const spacer = row?.get_children().find(c => c.get_constraints().some(k => k.source === clock._indicator));
+        spacer && (spacer.visible = !vertical && clock._indicator.visible);
         const wasVertical = this._vertical;
         this._vertical = vertical;   // what is applied now (_edgeDir[0] is what the position setting asks for; _apply() brings them together)
         this._alignBattery();
@@ -530,12 +547,13 @@ export default class OneBar extends Extension {
             label.text = shown;
         // Wrapped at words, and inside a word too long for the bar's width (no single line spills out sideways).
         text.set({line_wrap: vertical, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
-        // Wrapped, the clock is taller; its button ignores the width when sizing its height. Measured unellipsized, it gets
-        // at most a quarter of the bar: a longer text (and one too wide for a horizontal bar) ends in "…" instead of
-        // pushing quick settings off the bar.
+        // Wrapped, the clock is taller; its button ignores the width when sizing its height. Measured unellipsized, its text gets
+        // at most a quarter of the bar: a longer one (and one too wide for a horizontal bar) ends in "…" instead of
+        // pushing quick settings off the bar. So the clock gets the row's height less what the text has over that quarter: the dot's
+        // room comes on top and never costs the text.
         text.ellipsize = Pango.EllipsizeMode.NONE;
-        const [, need] = vertical ? clock.get_first_child().get_preferred_height(this._bar.width - 2 * clock._minHPadding) : [];
-        clock.set_height(vertical ? Math.min(need, this._bar.height / 4) : -1);
+        const [need, total] = vertical ? [label, row].map(a => a.get_preferred_height(this._bar.width - 2 * clock._minHPadding)[1]) : [];
+        clock.set_height(vertical ? total - Math.max(need - this._bar.height / 4, 0) : -1);
         text.ellipsize = vertical && need <= this._bar.height / 4 ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
         (vertical || wasVertical) && this._centreIndicators(vertical);   // (a horizontal bar that never was vertical leaves them alone)
         // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
