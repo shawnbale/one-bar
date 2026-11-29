@@ -586,9 +586,9 @@ export default class OneBar extends Extension {
         const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
             cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
         picker.communicate_utf8_async(null, null, (_picker, res) => {
-            const [, out] = picker.communicate_utf8_finish(res);
-            if (this._picker === picker && cssColor(out.trim()))
-                this._settings.set_string(key, out.trim());
+            const color = cssColor(picker.communicate_utf8_finish(res)[1].trim());
+            if (this._picker === picker && color)
+                this._settings.set_string(key, color);
         });
     }
 

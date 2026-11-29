@@ -174,6 +174,28 @@ export const run = harness(async () => {
         eq(flat({...parts(), arrow: []}), [RED_HEX], JSON.stringify(parts()));
         eq(fg(icon), RED_HEX, 'the late indicator');
     });
+    await test('an app that starts gets a running dot in the color (nothing else repaints it)', async () => {
+        await fresh({position: 'left', 'text-color': RED, 'overflow-tray': false});
+        const n = runningDots().length;
+        await clientWindow('late');
+        await sleep(1000);
+        ok(runningDots().length > n, 'a new app icon');
+        eq([...new Set(runningDots().map(bg))], [RED_HEX], 'the running dots');
+    });
+    await test("another extension's inline style on a workspace dot stays, while a color is set and after", async () => {
+        await disable();
+        const [a, b] = dots(), styles = () => [a, b].map(x => x.style);
+        defer(() => [a, b].forEach(x => (x.style = null)));
+        a.style = 'margin-left: 1px;';   // set before ours
+        await fresh({position: 'left', 'text-color': RED});
+        b.style = `${b.style} margin-left: 2px;`;   // and while ours is set
+        setPref('text-color', BLUE);
+        await sleep(300);
+        eq([a, b].map(bg), [BLUE_HEX, BLUE_HEX], 'both have the color');
+        ok(styles().every(x => x.includes('margin-left')), `and their own style (${styles()})`);
+        await disable();
+        eq(styles().map(x => x.trim()), ['margin-left: 1px;', 'margin-left: 2px;'], 'only their own after disable');
+    });
     await test('the privacy and screen-recording/sharing indicators keep the theme colors', async () => {
         await fresh({position: 'left'});
         const {screenRecording: rec, screenSharing: share, quickSettings: qs} = area(), all = [rec, share, qs._camera, qs._volumeInput, qs._location]
@@ -225,6 +247,7 @@ export const run = harness(async () => {
                 await sleep(400);
                 same(base, 'after disable');
                 eq(styles(), s, 'inline styles and classes');
+                eq(dots().map(a => a.style), dots().map(() => null), 'the workspace dots have no inline style');
                 eq([look(Main.panel), dots().map(bg), fg(label())], [stock, d, c], 'the stock look');
             }
         });
