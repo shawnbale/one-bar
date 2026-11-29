@@ -56,7 +56,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   change runs, so a change that throws halfway is undone too.
 
 ## Files and tests
-- `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `schemas/`: the six settings. `SPEC.md`: the original design (partly historical).
+- `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `schemas/`: the six settings. `SPEC.md`: the requirements and design.
 - `bash tests/run.sh [-v] [filter]` runs against the GNOME Shell installed on the host (50 on the development machine; the
   total line prints its version). It runs each `tests/*.test.js` in its own isolated headless gnome-shell (private
   runtime dir and D-Bus session, in-memory GSettings; the live session is never touched). `filter` is a file-name
