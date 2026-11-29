@@ -45,8 +45,10 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
 * **How it is built**: an `St.BoxLayout` named `panel` (so the theme's `#panel` rules apply), added with
   `Main.layoutManager.addChrome()`. `Main.panel` is taken out of `panelBox` but kept alive; its left, center and
   right boxes are reparented into the bar around a new stock `Dash`, whose Show Apps item is moved out next to
-  Activities. `Main.panel.statusArea`, the menu manager, the calendar and quick-settings shortcuts and other
-  extensions' `addToStatusArea()` keep working because the boxes are the same objects.
+  Activities. Each box sits in a wrapper of one-bar's own that never expands, so the boxes take only the room their
+  indicators need, whatever an indicator does (the unread dot and some third-party indicators expand).
+  `Main.panel.statusArea`, the menu manager, the calendar and quick-settings shortcuts and other extensions'
+  `addToStatusArea()` keep working because the boxes are the same objects.
 * **Monitor**: the one named by `monitor`, else (also when that one is unplugged) the primary. The bar spans the
   monitor's full width or height, flush on its edge, so LayoutManager derives the struts.
 * **Thickness**: `thickness` × the theme context's scale factor. The bar's font size follows it (thickness / 2.2 px:
@@ -55,9 +57,12 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
 * **Look**: colors, theme and fonts follow the stock panel live, including its look in the overview.
 * **Orientation**: on the left and right edges the bar, the panel's boxes, the dash and the quick-settings
   indicators run vertically, and each indicator's content is centred.
-* **Clock**: wraps in a vertical bar (at words, and inside a word too wide for the bar) and takes at most a quarter of
-  the bar's length; a longer text ends in "…". The 12-hour clock's figure-space pad is left out there. In a horizontal
-  bar an over-long text ends in "…".
+* **Clock**: wraps in a vertical bar (at words, and inside a word too wide for the bar); its text takes at most a
+  quarter of the bar's length, and a longer one ends in "…". The 12-hour clock's figure-space pad is left out there. In
+  a horizontal bar an over-long text ends in "…".
+* **Unread dot**: below the clock's text in a vertical bar, centred, taking its own room on top of the text's quarter
+  (the spacer that balances it is hidden there); beside the text in a horizontal bar, as in the stock panel. The clock
+  is measured again when the dot shows, hides or gets a new icon texture.
 * **Popups**: panel menus, app icon menus, the settings menu, the tray and the bubble open away from the bar's edge;
   dash labels sit beside the icon on the inside of the screen.
 * **App icons**: the stock ones, with every entry of their stock menu; reordering by drag works in a vertical bar too.
