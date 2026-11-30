@@ -8,7 +8,7 @@
 # D-Bus session, memory GSettings, temp XDG dirs), up to ONEBAR_JOBS (default 8) at a time, each limited to ONEBAR_TIMEOUT seconds (420); the live session is never touched.
 # login.test.js starts in ubuntu mode (where it exists) with One Bar enabled by the shell during startup, as at a real login (see run_one).
 # multimon.test.js runs with a second 1280x720 monitor to the right of the primary; the others have one.
-# A shell whose script never starts (GNOME 51's startup can stall) is restarted, at most twice, and says so.
+# A shell whose script never starts (its startup stalled) is restarted, at most twice, and says so.
 # Exit status 1 on: a FAIL line, a missing SUMMARY (crash/timeout), a GLib source removed twice from our files
 # (lib.js logs BAD-REMOVE), or any gnome-shell JS ERROR/WARNING/CRITICAL record that is not known Shell noise (NOISE).
 # A record is its first line plus its stack ('#N' lines, or a JS ERROR's 'fn@file:line' lines); it is never noise when
@@ -41,9 +41,8 @@ run_one() {   # run_one file
   local BACKEND=memory MODE=
   # Without Ubuntu's session mode (Fedora), the login test uses the plain user mode (and skips its Ubuntu Dock tests).
   [ "$n" = login ] && { BACKEND=keyfile; [ -e /usr/share/gnome-shell/modes/ubuntu.json ] && MODE=--mode=ubuntu; }
-  # GNOME 51 with several shells at once sometimes never finishes its startup animation (no startup-complete, so the
-  # script never runs): a shell whose script has not started after 90 s is stopped and the file started again, twice at most
-  # (its log kept as log.tryN). login.test.js only once: One Bar is enabled during that startup, so a stall there could be
+  # A shell whose script has not started after 90 s (its startup never completed; lib.js's harness deals with one that completed
+  # before the script was imported) is stopped and the file started again, twice at most (its log kept as log.tryN). login.test.js only once: One Bar is enabled during that startup, so a stall there could be
   # ours, and one of ours would come back on the second try (two stalls in a row fail the run).
   for try in 1 2 3; do
     R=$(mktemp -d -p "$RTBASE" obrt.XXXXXX); chmod 700 "$R"; echo "$R" >>"$T/runtime-dirs"

@@ -111,9 +111,10 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   this tree's One Bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
   `onebar` in automatically (the account has no password; the lock screen is off). `tests/vm.sh stop` (or closing the
   window) ends it; `run`, `update` and `desktop` refuse to start while any VM's desktop is open. SSH in with `tests/vm.sh ssh`.
-- GNOME 51's headless startup sometimes stalls with several shells at once: a watchdog in `run.sh` then stops that shell
-  after 90 s without a started script and restarts the file (at most twice; the stalled log is kept as `log.tryN`), and says
-  so. `login.test.js` is restarted only once: One Bar is enabled during that startup, so a stall caused by it
+- The Shell listens for its `startup-complete` only after importing the test script, and on GNOME 51 startup often completes
+  first, so the script would never run: the harness in `lib.js` then emits the signal again. Should a startup never complete,
+  a watchdog in `run.sh` stops that shell after 90 s without a started script and restarts the file (at most twice; the
+  stalled log is kept as `log.tryN`), and says so. `login.test.js` is restarted only once: One Bar is enabled during that startup, so a stall caused by it
   would come back, and two stalls in a row fail the run.
 
 ## License
