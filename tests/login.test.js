@@ -6,7 +6,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import Clutter from 'gi://Clutter';
 
 import {harness, startup, test, ok, eq, near, inst, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
-    resizeStrip, thickness, rect, uiScale, dashIcons, span, skip, hasExtension} from './lib.js';
+    resizeStrip, thickness, rect, uiScale, dashIcons, span, skip, hasExtension, addIndicator, label} from './lib.js';
 
 const DOCK = 'ubuntu-dock@ubuntu.com';
 const overviewDashGone = () => {
@@ -102,6 +102,23 @@ export const run = harness(async () => {
         await click(...centre(apps));
         await sleep(1000);
         ok(!Main.overview.visible, 'closed again');
+    });
+    await test('login: the font/system icons color reaches the icons in the session\'s own theme too (Yaru forces its icons\' color)', async () => {
+        const E = inst(), qs = Main.panel.statusArea.quickSettings, icon = addIndicator('fakeLogin');
+        const fg = a => a.get_theme_node().get_foreground_color().to_string();
+        const icons = () => [label(), qs._system._indicator, E._tray?._icon ?? label(), E._dash._showAppsIcon.icon].map(fg);
+        const privacy = [qs._camera, qs._volumeInput].map(i => i.get_children().find(c => c.has_style_class_name('privacy-indicator'))).filter(Boolean);
+        await sleep(500);
+        const theme = icons();
+        defer(() => E._settings.reset('text-color'));
+        E._settings.set_string('text-color', '#00ff00');
+        await sleep(500);
+        eq([...new Set(icons())], ['#00ff00ff'], 'all of them');
+        ok(E._tray._content.contains(icon) && fg(icon) !== '#00ff00ff', 'not in the tray');
+        ok(privacy.length && privacy.every(a => fg(a) === '#ff7800ff'), `the privacy indicators are orange (${privacy.map(fg)})`);
+        E._settings.reset('text-color');
+        await sleep(500);
+        eq(icons(), theme, 'the theme again');
     });
     await test('login: thickness 32 can be dragged thicker over a client window, and the icons grow', async () => {
         const E = inst();

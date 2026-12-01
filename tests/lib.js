@@ -94,7 +94,27 @@ for (const [obj, fn] of [[GLib, 'source_remove'], [GLib.Source, 'remove']]) {
 // What the shell looked like when the script started (login tests only; the script starts at startup-complete, with the
 // startup overview, if the Shell shows one, still up): the extension instance the shell enabled, the overview state.
 export const startup = {};
-export const harness = (body, login = false) => async () => {
+export const harness = (body, login = false) => {
+    let started = false;
+    // The Shell connects to startup-complete (its only listener) after importing the script, so a slow import misses it and
+    // the script never runs (often on GNOME 51, whose startup is short): emit it again then.
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => {
+        if (Main.layoutManager._startingUp)
+            return GLib.SOURCE_CONTINUE;
+        if (!started) {
+            log('HARNESS startup-complete came before the script was imported: emitted again');
+            Main.layoutManager.emit('startup-complete');
+        }
+        return GLib.SOURCE_REMOVE;
+    });
+    return () => {
+        if (started)   // (emitted again although the Shell was only slow: never run the script twice)
+            return new Promise(() => {});
+        started = true;
+        return runScript(body, login);
+    };
+};
+async function runScript(body, login) {
     log('HARNESS started');   // run.sh: a log without it is a shell that never ran its script
     try {
         if (login)
@@ -120,7 +140,7 @@ export const harness = (body, login = false) => async () => {
     }
     log(`SUMMARY ${passed} passed, ${failed} failed${skipped ? `, ${skipped} skipped` : ''}`);
     Meta.exit(failed ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
-};
+}
 
 // ---------------------------------------------------------------- extension access and settings
 export const ext = () => Main.extensionManager.lookup(UUID);
@@ -156,7 +176,7 @@ export const showMenu = menu => menu.open(noAnimation(menu));
 export const closeMenu = menu => menu.close(noAnimation(menu));
 
 // The tests' baseline, not the schema's defaults (position: the schema says left; most tests were written for a bottom bar).
-const DEFAULTS = {position: 'bottom', 'auto-hide': false, 'overflow-tray': true, 'clock-bubble': true, thickness: 48, monitor: ''};
+const DEFAULTS = {position: 'bottom', 'auto-hide': false, 'overflow-tray': true, 'clock-bubble': true, thickness: 48, monitor: '', 'panel-color': '', 'text-color': ''};
 let prefsObj;
 // The extension's settings, as a separate Gio.Settings object (same memory backend).
 export function prefs() {

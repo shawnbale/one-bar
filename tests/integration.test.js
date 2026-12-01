@@ -8,7 +8,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
 import {harness, closeMenu, test, ok, eq, near, fresh, disable, inst, settings, sleep, move, click, rclick,
-    parkPointer, centre, rect, workArea, pressKey, expected, side, POSITIONS, uiScale, addFake,
+    parkPointer, pointAt, centre, rect, workArea, pressKey, expected, side, POSITIONS, uiScale, addFake,
     barBackground, dashIcons, span, positionRow, clientWindow, defer, prefs, enable, liveHandlers} from './lib.js';
 
 const P = () => Main.panel;
@@ -239,7 +239,8 @@ export const run = harness(async () => {
             ok(E._menu.isOpen, `open ${pos}`);
             eq(E._menu.actor._arrowSide, side(pos), `arrow ${pos}`);
             ok(onInside(pos, rect(E._menu.actor), rect(E._bar)), `menu on the inside ${pos}`);
-            eq(E._menu._getMenuItems().map(i => i.label.text).filter(Boolean), ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover']);
+            eq(E._menu._getMenuItems().map(i => i.label.text).filter(Boolean), ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover',
+                'Panel color', 'Font/system icons color', 'Reset colors']);
             positionRow(E).menu.open();
             await sleep(300);
             const checked = Object.entries(E._positionItems).filter(([, i]) => i._ornament === PopupMenu.Ornament.CHECK);
@@ -259,7 +260,7 @@ export const run = harness(async () => {
         for (const [label, key] of [['Auto-hide', 'auto-hide'], ['Overflow tray', 'overflow-tray'],
             ['Clock bubble on hover', 'clock-bubble']]) {
             for (let i = 0; i < 2; i++) {   // on, then back (stock switch items close the menu on click)
-                await parkPointer();
+                await move(...pointAt('bottom', 0.5), 500);   // auto-hide, just turned on, may have hidden the bar: the pointer at the edge brings it back
                 await open();
                 const was = settings().get_boolean(key);
                 eq(menuItem(label).state, was, `${key} switch shows the current value`);

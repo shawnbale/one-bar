@@ -32,5 +32,13 @@
       <default>48</default>
       <summary>Bar thickness in logical pixels</summary>
     </key>
+    <key name="panel-color" type="s">
+      <default>''</default>
+      <summary>Background color of the bar outside the overview (empty: the theme's)</summary>
+    </key>
+    <key name="text-color" type="s">
+      <default>''</default>
+      <summary>Color of the bar's text and system icons outside the overview (empty: the theme's)</summary>
+    </key>
   </schema>
 </schemalist>

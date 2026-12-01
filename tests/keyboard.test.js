@@ -107,7 +107,8 @@ export const run = harness(async () => {
             return seen;
         };
         const all = rows.map(name);
-        eq(all, ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover']);
+        eq(all, ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover',
+                'Panel color', 'Font/system icons color', 'Reset colors']);
         for (const [key, label] of [[Clutter.KEY_Down, 'Down'], [Clutter.KEY_Tab, 'Tab'], [Clutter.KEY_Up, 'Up']]) {
             const seen = await walk(key, all.length * 2);
             ok(all.every(n => seen.includes(n)), `${label} reaches every row: ${seen}`);
