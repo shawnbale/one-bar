@@ -4,8 +4,9 @@
 // How: the stock Main.panel is taken off the stage, its three boxes (left, center, right) are
 // reparented into our own St.BoxLayout around a stock Dash, each box inside a wrapper of ours that never expands (so that wrapper is
 // then the box's parent), and disable() puts everything back.
-// The extension itself executes, fetches and writes nothing except its own GSettings
-// (org.gnome.shell.extensions.one-bar). The reused stock Dash still writes org.gnome.shell favorite-apps
+// The extension itself fetches and writes nothing except its own GSettings (org.gnome.shell.extensions.one-bar), and executes
+// only `gjs -m color-picker.js` (GTK's color dialog, which cannot run inside the Shell): when a color is chosen from the menu, one
+// at a time, killed on disable(). The reused stock Dash still writes org.gnome.shell favorite-apps
 // when the user pins, unpins or reorders icons (and the stock app grid then rewrites app-picker-layout).
 //
 // Auto-hide keeps the bar shown while: the pointer is on it, a privacy indicator is visible (it must
@@ -31,7 +32,9 @@
 //   statusArea.dateMenu._indicator (the unread dot: in a vertical bar the clock's first child, the row of spacer, text and dot, turns
 //     vertical and the spacer, the child constrained to the dot's size, is hidden; both go back; the clock is re-measured when the
 //     dot shows, hides or gets a new icon texture);
-//   statusArea.activities' first child (the workspace dots: orientation; skipped if another extension removed it);
+//   statusArea.activities' first child (the workspace dots: orientation, and each child's _dot, whose background takes the font
+//     color as an inline style put in front of its own, remembered in a JS property
+//     `_oneBarStyle`, which stays, empty, after disable(); skipped if another extension removed it);
 //   every statusArea button's first child (x_align: FILL, the stock value, becomes CENTER in a vertical bar so each indicator's
 //     glyph is centred, and goes back; any other value, and the clock's and Activities' children, are left alone; the child we
 //     centred carries a JS property `_oneBarCentred`, so an own CENTER stays);
@@ -52,7 +55,8 @@
 //   our Dash's _dashContainer / _box / _showAppsIcon (moved next to Activities; orientation, min_height_set) /
 //     _separator / _maxWidth / iconSize / _showLabelTimeoutId / _resetHoverTimeoutId (cancelled in our undo: the stock
 //     Dash leaks them when destroyed) / _endItemDrag() (called in our undo: a Dash destroyed mid-drag would keep its
-//     DND drag monitor), plus _box's children's _menu and _delegate.icon (BaseIcon: .icon, .setIconSize);
+//     DND drag monitor), plus _box's children's _menu, their .child's _dot (the running dot,
+//     colored like the workspace dots) and _delegate.icon (BaseIcon: .icon, .setIconSize);
 //   the stock Dash registering itself as a focus group (we remove it, so Tab moves through the whole bar);
 //   DashIcon._menu / ._popupMenuSide and Dash._dragPlaceholder / ._separator, with the methods patched
 //     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize,
@@ -60,10 +64,13 @@
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
 //   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
+//   the theme's style classes .panel-button, .clock, .system-status-icon, .privacy-indicator, .screen-recording-indicator and
+//     .screen-sharing-indicator (stylesheet.css: the font color);
 //   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
 // Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
 // longer uses them itself, so they are the likeliest GNOME 52 break; they still work on 50 and 51.
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -85,6 +92,12 @@ const HIDE_DELAY_MS = 600;  // pointer must have left the bar this long before a
 const PANEL_EM = 2.2;   // the theme's panel height in em (Yaru: #panel {height: 2.2em})
 const MIN_PX = 32, MAX_PX = 128;   // bar thickness range in logical px (the schema's range)
 const GRAB_PX = 4;          // logical px of the bar's inner edge that start a thickness drag
+// A color setting as an `rgba()` St takes in an inline style (it drops 8-digit hex); '' if it is no color.
+const cssColor = s => {
+    const [ok, c] = Cogl.Color.from_string(s);
+    return ok ? `rgba(${c.red},${c.green},${c.blue},${c.alpha / 255})` : '';
+};
+const COLORS = {'panel-color': 'Panel color', 'text-color': 'Font/system icons color'};   // setting -> menu text and picker title
 const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 
 export default class OneBar extends Extension {
@@ -107,7 +120,7 @@ export default class OneBar extends Extension {
         this._undo = [];
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
         this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
-            this._liveThickness = this._monitor = null;
+            this._liveThickness = this._monitor = this._picker = null;
         this._edgeDir = [0, 0], this._thicknessPx = 0, this._vertical = false, this._clockWrites = this._clockSince = 0;   // no edge until _apply() finds a monitor
         try {
             const panel = Main.panel, ctx = St.ThemeContext.get_for_stage(global.stage);
@@ -171,6 +184,8 @@ export default class OneBar extends Extension {
             // Registered before the signal handlers and the _apply undo, so it runs after both: anything they
             // arm (undoing the tray can change key focus) is cleared here.
             this._undo.push(() => this._hideTimer && GLib.Source.remove(this._hideTimer));
+            this._undo.push(() => (this._picker?.force_exit(), this._picker = null));   // (nothing is written after disable())
+            this._undo.push(() => this._paint(false));   // (runs after _setOrientation(false), which paints once more)
             this._do(() => this._buildMenu(), () => {
                 // Only switch items are bound: 'state', and by bind() also 'sensitive' (the key's writability).
                 // Unbind both, so the destroyed menu isn't written to.
@@ -195,23 +210,28 @@ export default class OneBar extends Extension {
             this._boxes.forEach(b => this._on(b, 'child-added', () => (this._setPopupSides(this._side), this._vertical && this._centreIndicators(true))));
             // The stock panel's 'overview' look (transparent in the overview): the bar is #panel too, so the theme does the rest.
             // (Its own _on: the Show Apps 'hiding' handler above is another concern.)
-            this._on(Main.overview, 'showing', () => this._bar.add_style_pseudo_class('overview'),
-                'hiding', () => this._bar.remove_style_pseudo_class('overview'));
+            // The chosen colors are off there: the bar is painted again.
+            this._on(Main.overview, 'showing', () => (this._bar.add_style_pseudo_class('overview'), this._paint()),
+                'hiding', () => (this._bar.remove_style_pseudo_class('overview'), this._paint()));
             panel.has_style_pseudo_class('overview') && this._bar.add_style_pseudo_class('overview');   // (no undo: the bar is destroyed with its class)
             // Icons must fit the dash's real length, not the whole monitor.
             // (vertical bar: the dash then runs along y.)
-            this._on(this._dash._box, 'child-added', () => this._sizeSeparator());   // the stock dash creates it icon-tall
+            this._on(this._dash._box, 'child-added', () => (this._sizeSeparator(), this._paint()));   // the stock dash creates it icon-tall
             this._on(this._dash, 'notify::allocation', d =>
                 d.setMaxSize(this._edgeDir[0] ? d.height : d.width, this._thicknessPx));
             // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
             this._on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
             // A wrapped (vertical) clock changes height when its text does (format settings).
-            const remeasure = () => this._vertical && this._setOrientation(true);
+            // (Only measures: restyling the bar from here would restyle the dot inside its own texture swap, which crashes the Shell.)
+            const remeasure = () => this._vertical && this._fitClock();
             this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', remeasure);
             // So does the unread dot below it. (The stock spacer's binding is connected in dateMenu.js's constructor, so it
             // has run by then. After a scale change the dot has its new size once its texture, a child, is replaced; notify::height
             // would come during allocation, and Clutter warns.)
             this._on(panel.statusArea.dateMenu._indicator, 'notify::visible', remeasure, 'child-added', remeasure);
+            // New workspaces get dots in the text color.
+            const workspaces = panel.statusArea.activities?.get_first_child();
+            workspaces && this._on(workspaces, 'child-added', () => this._paint());
             this._on(this._bar, 'key-press-event', (_bar, e) => {
                 if (e.get_key_symbol() !== Clutter.KEY_Escape)
                     return Clutter.EVENT_PROPAGATE;
@@ -407,12 +427,30 @@ export default class OneBar extends Extension {
             this._settings.bind(key, item, 'state', Gio.SettingsBindFlags.DEFAULT);
             menu.addMenuItem(item);
         }
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        for (const [key, title] of Object.entries(COLORS))
+            menu.addAction(title, () => this._pick(key, title));
+        menu.addAction('Reset colors', () => Object.keys(COLORS).forEach(key => this._settings.reset(key)));
         // Closing the menu mid-drag ends the slider drag (`void`: a true return would stop other handlers).
         menu.connect('open-state-changed', (_menu, open) => void (open || this._commitThickness()));
         new PopupMenu.PopupMenuManager(this._bar).addMenu(menu);
         // The menu actor must be on the stage (uiGroup) to render, but stays hidden until opened.
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
+    }
+
+    // GTK's color dialog in a helper process, starting from the chosen color, else the theme's. One at a time. Its result is dropped
+    // when it comes after disable() or a newer choice, and when it is no color (cancelled: it prints nothing).
+    _pick(key, title) {
+        this._picker?.force_exit();
+        const panel = key === 'panel-color', theme = panel ? this._bar.get_theme_node().get_background_color()
+            : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
+        const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
+            cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
+        picker.communicate_utf8_async(null, null, (_picker, res) => {
+            const color = cssColor(picker.communicate_utf8_finish(res)[1].trim());
+            this._picker === picker && color && this._settings.set_string(key, color);
+        });
     }
 
     // The bar's thickness in logical px: an edge or slider drag's in-progress value, else the stored one.
@@ -515,21 +553,35 @@ export default class OneBar extends Extension {
     _setOrientation(vertical) {
         const o = vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
         const {FILL, START} = Clutter.ActorAlign, {_dashContainer: container, _box: box} = this._dash;
-        const clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
+        const row = Main.panel.statusArea.dateMenu.get_first_child();
         const indicators = Main.panel.statusArea.quickSettings._indicators;   // each indicator's own icons stack too (e.g. Wi-Fi + VPN)
         for (const a of [this._bar, ...this._boxes, ...this._wraps, container, box.layout_manager, indicators,
             ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child(), row])
             a && (a.orientation = o);   // another extension may have destroyed or emptied Activities, or emptied the clock
-        this._bar.style_class = vertical ? 'one-bar-vertical' : '';
+        const wasVertical = this._vertical;
+        this._vertical = vertical;   // what is applied now (_edgeDir[0] is what the position setting asks for; _apply() brings them together)
+        this._alignBattery();
+        this._paint();   // (the font size first: the clock is measured with it)
+        this._fitClock();
+        (vertical || wasVertical) && this._centreIndicators(vertical);   // (a horizontal bar that never was vertical leaves them alone)
+        // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
+        for (const a of [box, this._dash._showAppsIcon])
+            a.set({x_expand: vertical, y_expand: !vertical});
+        // Vertically the dash would not shrink below its natural height and push the rest off-screen.
+        box.min_height_set = vertical;
+        this._sizeSeparator();
+        // (Only an expanding container honours START in the dash's BinLayout.)
+        container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
+    }
+
+    // The clock's text and size: the text wrapped and shortened, the dot below it, the height. Writes no style, so it can run
+    // from the unread dot's texture swap.
+    _fitClock() {
+        const vertical = this._vertical, clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
         // The clock's dot goes below its text in a vertical bar; the spacer that balances it in a horizontal one is hidden there
         // (and then has the dot's visibility again, as the stock binding sets it).
         const spacer = row?.get_children().find(c => c.get_constraints().some(k => k.source === clock._indicator));
         spacer && (spacer.visible = !vertical && clock._indicator.visible);
-        const wasVertical = this._vertical;
-        this._vertical = vertical;   // what is applied now (_edgeDir[0] is what the position setting asks for; _apply() brings them together)
-        this._alignBattery();
-        // The theme sizes its panel and icons in em: a font size of thickness/PANEL_EM scales them all.
-        this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;`;
         // The stock 12-hour clock pads a one-digit hour with a figure space (a digit wide, invisible): a wrapped line would
         // start with it and look off-centre. A vertical bar shows the clock's text without it, a horizontal one the stock text.
         // The stock binding rewrites the padded text on every tick and format change; that fires notify::text, whose handler
@@ -555,15 +607,26 @@ export default class OneBar extends Extension {
         const [need, total] = vertical ? [label, row].map(a => a.get_preferred_height(this._bar.width - 2 * clock._minHPadding)[1]) : [];
         clock.set_height(vertical ? total - Math.max(need - this._bar.height / 4, 0) : -1);
         text.ellipsize = vertical && need <= this._bar.height / 4 ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
-        (vertical || wasVertical) && this._centreIndicators(vertical);   // (a horizontal bar that never was vertical leaves them alone)
-        // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
-        for (const a of [box, this._dash._showAppsIcon])
-            a.set({x_expand: vertical, y_expand: !vertical});
-        // Vertically the dash would not shrink below its natural height and push the rest off-screen.
-        box.min_height_set = vertical;
-        this._sizeSeparator();
-        // (Only an expanding container honours START in the dash's BinLayout.)
-        container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
+    }
+
+    // The bar's style class and inline style (the font size: the theme sizes its panel and icons in em, so thickness/PANEL_EM scales
+    // them all; and the chosen colors, none in the overview, which has the theme's look), and the style of what the stylesheet cannot
+    // color: the workspace and running dots, whose color is a background. Each is one write of the final value.
+    _paint(colored = true) {
+        const [panel, text] = ['panel-color', 'text-color'].map(key =>
+            colored && !this._bar.has_style_pseudo_class('overview') ? cssColor(this._settings.get_string(key)) : '');
+        this._bar.style_class = [this._vertical && 'one-bar-vertical', text && 'one-bar-text'].filter(Boolean).join(' ');
+        this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;${panel && `background-color: ${panel};`}${text && `color: ${text};`}`;
+        [...Main.panel.statusArea.activities?.get_first_child()?.get_children() ?? [], ...this._dash?._box.get_children().map(c => c.child) ?? []]
+            .forEach(a => a?._dot && this._stamp(a._dot, text && `background-color: ${text};`));
+    }
+
+    // Inline style `css` ('': none) in front of the actor's own. Only what was put there (the first occurrence:
+    // it is in front) is taken out again, so a style another extension gave the actor stays.
+    _stamp(a, css) {
+        const own = (a.style ?? '').replace(a._oneBarStyle ?? '', '');
+        a._oneBarStyle = css;
+        a.style = css + own || null;
     }
 
     // A vertical bar centres each indicator's content (an icon box packed to its natural width: filling the button's width would

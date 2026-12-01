@@ -115,7 +115,7 @@ desktop)
     vm 'bash -s' <<'EOF'
 set -e
 ext=~/.local/share/gnome-shell/extensions/one-bar@user.local
-rm -rf "$ext"; mkdir -p "$ext"; cp -r ~/one-bar/{metadata.json,extension.js,widgets.js,stylesheet.css,schemas} "$ext"
+rm -rf "$ext"; mkdir -p "$ext"; cp -r ~/one-bar/{metadata.json,extension.js,widgets.js,color-picker.js,stylesheet.css,schemas} "$ext"
 glib-compile-schemas "$ext/schemas"
 dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"['one-bar@user.local']\" &&
     gsettings set org.gnome.shell disabled-extensions \"['ubuntu-dock@ubuntu.com']\" &&
