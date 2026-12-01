@@ -19,9 +19,10 @@ right-click menu.
 | File | Purpose |
 |---|---|
 | `metadata.json` | uuid `one-bar@user.local`, `shell-version: ["50", "51"]`, `settings-schema: "org.gnome.shell.extensions.one-bar"` |
-| `schemas/org.gnome.shell.extensions.one-bar.gschema.xml` | the keys below; compile with `glib-compile-schemas schemas/` |
+| `schemas/org.gnome.shell.extensions.one-bar.gschema.xml` | the keys below; compile with `glib-compile-schemas schemas/`, again after every update |
 | `extension.js` | lifecycle and the bar itself |
 | `widgets.js` | `OverflowTray`, `ClockBubble`, `reparent` |
+| `color-picker.js` | GTK's color dialog, run as a separate `gjs` process |
 | `stylesheet.css` | only what the theme does not already do |
 | `tests/` | the suite, its runner (`run.sh`) and the GNOME 51 VMs (`vm.sh`); see README.md |
 
@@ -35,6 +36,8 @@ right-click menu.
 | `clock-bubble` | `b` | `true` |
 | `monitor` | `s` (a connector; empty means the primary monitor) | `''` |
 | `thickness` | `i` (logical px, 32 to 128) | `48` |
+| `panel-color` | `s` (a color; empty means the theme's) | `''` |
+| `text-color` | `s` (a color; empty means the theme's) | `''` |
 
 Every setting applies live. (`thickness` is the "Icon size" in the menu, `monitor` is "Show on".)
 
@@ -54,7 +57,8 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
 * **Thickness**: `thickness` × the theme context's scale factor. The bar's font size follows it (thickness / 2.2 px:
   the theme's panel is 2.2em tall), so the em-sized icons, Activities dots and clock scale with it. App icons fill
   the thickness and shrink only when they would overflow the dash's length.
-* **Look**: colors, theme and fonts follow the stock panel live, including its look in the overview.
+* **Look**: theme and fonts follow the stock panel live, including its look in the overview, and so do the colors
+  unless the user chose one (see "Colors").
 * **Orientation**: on the left and right edges the bar, the panel's boxes, the dash and the quick-settings
   indicators run vertically, and each indicator's content is centred.
 * **Clock**: wraps in a vertical bar (at words, and inside a word too wide for the bar); its text takes at most a
@@ -62,7 +66,8 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   a horizontal bar an over-long text ends in "…".
 * **Unread dot**: below the clock's text in a vertical bar, centred, taking its own room on top of the text's quarter
   (the spacer that balances it is hidden there); beside the text in a horizontal bar, as in the stock panel. The clock
-  is measured again when the dot shows, hides or gets a new icon texture.
+  is measured again when the dot shows, hides or gets a new icon texture; that only measures, since restyling the bar
+  inside the dot's texture swap crashes the Shell.
 * **Popups**: panel menus, app icon menus, the settings menu, the tray and the bubble open away from the bar's edge;
   dash labels sit beside the icon on the inside of the screen.
 * **App icons**: the stock ones, with every entry of their stock menu; reordering by drag works in a vertical bar too.
@@ -79,9 +84,30 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   dialogs; a dialog or menu that takes the grab ends the drag, which keeps its value.
 * **Settings menu**: right-click on the bar's own background (not on an icon or indicator), or the Menu key while the
   bar has focus (an app icon keeps its own menu for that key). Items: "Minimize all windows", "Position", "Show on",
-  "Icon size", "Auto-hide", "Overflow tray", "Clock bubble on hover". Minimizing covers the active workspace's
+  "Icon size", "Auto-hide", "Overflow tray", "Clock bubble on hover", then, after a separator, "Panel color",
+  "Font/system icons color" and "Reset colors". Minimizing covers the active workspace's
   normal windows that can be minimized and are not skip-taskbar.
 * **Keyboard**: the bar is one focus group, so Tab moves through all of it; Escape returns focus to the window.
+
+## Colors
+
+* **Panel color** is the bar's background and may be transparent. **Font/system icons color** is the color of every
+  single-color part: the clock, the quick-settings, tray and third-party symbolic icons, the power glyph, Show Apps, the
+  unread dot, and the workspace and running-app dots. App icons, popups and menus keep their own colors. **Reset
+  colors** resets both settings.
+* An empty setting, or one that is no color, means the theme's color, followed live. In the overview the bar always has
+  the theme's look.
+* The warnings never take the font color: while one is set, the privacy indicators are orange (`#ff7800`) and the screen
+  recording and sharing buttons keep the theme's background, with a light text (`#fafafb`).
+* The theme's white hover and focus highlight is not adapted: it hardly shows on a light panel color, nor do the orange
+  privacy indicators on an orange one.
+* **How**: `_paint()` writes an inline `color` and `background-color` on the bar, as `rgba()` (St drops 8-digit hex), and
+  a style class that makes the buttons inherit the color. The workspace and running dots are backgrounds, so each gets an
+  inline style in front of its own, taken out again without touching the rest.
+* **Picker**: GTK cannot run inside the Shell, so a color item starts `gjs -m color-picker.js`, which shows
+  `Gtk.ColorDialog` and prints the chosen color. It starts from the chosen color, else the theme's. One runs at a time:
+  a second choice and `disable()` kill it, and a result that comes after either is dropped. Cancelling changes nothing.
+  It needs `gjs` with GTK 4 and libadwaita; without `gjs` on the PATH the item only logs an error.
 
 ## Auto-hide
 
@@ -124,8 +150,8 @@ halfway. Both are plain JS classes.
 * Stock methods are patched only through `InjectionManager` and act on our own dash only.
 * Signals on Shell objects use `connectObject`; plain `connect` is only for actors one-bar creates and destroys itself.
 * Never key a WeakMap or WeakSet by GJS actor wrappers: they can be collected.
-* The extension writes only its own GSettings, runs no subprocess and uses no network or files. (The stock Dash it
-  reuses still writes `favorite-apps`.)
+* The extension writes only its own GSettings, uses no network or files, and runs one subprocess, the color picker. (The
+  stock Dash it reuses still writes `favorite-apps`.)
 
 ## Testing rules
 
