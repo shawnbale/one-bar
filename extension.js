@@ -69,7 +69,7 @@
 //   the theme's style classes .panel-button, .clock, .system-status-icon, .privacy-indicator, .screen-recording-indicator and
 //     .screen-sharing-indicator (stylesheet.css: the font color);
 //   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive') / ._onKeyPress() (overridden
-//     in our menu's subclass: it makes no key toggle the menu); Main.layoutManager.monitors' inFullscreen and global.window_group.visible
+//     in our menu's subclass: keys toggle it only with the bar itself focused); Main.layoutManager.monitors' inFullscreen and global.window_group.visible
 //     (the bar's own visibility under fullscreen, which trackChrome() reads from the old allocation);
 //   our menu's boxpointer (get_allocation_box() before it is destroyed, as a menu opened in the same frame is still queued for relayout).
 // Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
@@ -106,11 +106,11 @@ const COLORS = {'panel-color': 'Panel color', 'text-color': 'Font/system icons c
 const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 
 // The stock menu toggles itself on Return, Space and the arrow facing away from the edge pressed on its source actor (50: a
-// key-press-event handler, 51: a KeyController), i.e. on those keys when the focused button under the bar did not take them (Activities
-// acts on the release). Only the Menu key (enable()) and a right-click open ours.
+// key-press-event handler, 51: a KeyController). It should do so only with the bar itself focused: a focused button under it that
+// did not take the key (Activities acts on the release) lets it bubble up to the bar.
 class BarMenu extends PopupMenu.PopupMenu {
-    _onKeyPress() {
-        return Clutter.EVENT_PROPAGATE;
+    _onKeyPress(...args) {
+        return global.stage.key_focus === this.sourceActor ? super._onKeyPress(...args) : Clutter.EVENT_PROPAGATE;
     }
 }
 
