@@ -516,6 +516,18 @@ export const run = harness(async () => {
             eq(panelBox.visible, true, `back after it, One Bar ${on ? 'on' : 'off'}`);
         }
     });
+    await test('under a fullscreen window the bar is shown in the overview, and hidden again after it', async () => {
+        const E = await fresh({position: 'left'}), w = await clientWindow('gap');
+        await fullscreen(w, true);
+        eq(E._bar.visible, false, 'hidden under the fullscreen window');
+        for (const [name, show] of [['in the overview', true], ['after it', false]]) {
+            show ? Main.overview.show() : Main.overview.hide();
+            await sleep(1200);
+            eq(E._bar.visible, show, `the bar ${name}`);
+        }
+        await fullscreen(w, false);
+        eq(E._bar.visible, true, 'back after fullscreen');
+    });
     await test('an app pinned from the bar shows in the overview\'s dash after One Bar, and logs no error', async () => {
         defer(() => setFavorites());
         const ids = setFavorites(3), dash = Main.overview.dash;
