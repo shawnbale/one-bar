@@ -210,6 +210,9 @@ export default class OneBar extends Extension {
                 () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
             // (_apply() resizes them too.)
+                // A menu opened in this frame has queued a relayout and never been allocated: destroyed so, the Shell would go on to
+                // measure the dead BoxPointer (stock PopupMenu does it too). Allocating it first settles that.
+                this._menu?.actor.get_allocation_box();
             this._on(Main.layoutManager.panelBox, 'notify::allocation', () => this._sizeCorners());
             this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
