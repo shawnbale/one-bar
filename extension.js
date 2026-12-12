@@ -222,10 +222,10 @@ export default class OneBar extends Extension {
                 : Main.overview.visible ? (Main.overview.dash.showAppsButton.checked = true) : Main.overview.showApps());
             this._on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
             this._on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
-            // A drag's cover has the old stage size; an open menu would stay on the old monitor.
             // (The window group is hidden by the overview and the lock screen.)
             this._on(global.display, 'in-fullscreen-changed', () => this._hideUnderFullscreen());
             this._on(global.window_group, 'notify::visible', () => this._hideUnderFullscreen());
+            // A drag's cover has the old stage size; an open menu would stay on the old monitor.
             this._on(Main.layoutManager, 'monitors-changed',
                 () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
@@ -544,8 +544,7 @@ export default class OneBar extends Extension {
         bar.set_size(w, h);
         // Reserve screen space (struts) only while auto-hide is off.
         Main.layoutManager.untrackChrome(bar);
-        Main.layoutManager.trackChrome(bar,
-            {affectsStruts: !settings.get_boolean('auto-hide')});
+        Main.layoutManager.trackChrome(bar, {affectsStruts: !settings.get_boolean('auto-hide')});
         this._hideUnderFullscreen();
         this._slide(sideChanged);   // a position change jumps instead of sliding across the screen
         this._setOrientation(vertical);
