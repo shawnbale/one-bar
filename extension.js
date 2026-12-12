@@ -12,7 +12,7 @@
 // Auto-hide keeps the bar shown while: the pointer is on it, a privacy indicator is visible (it must
 // never be hidden), a panel menu is open or key focus is inside the bar, Main.modalCount > 0, the
 // overflow tray is open, or a thickness drag is running. Otherwise it slides out after 600 ms.
-// The whole bar still hides under fullscreen windows (trackFullscreen), like the stock panel.
+// The whole bar still hides under a fullscreen window on its own monitor (_hideUnderFullscreen), like the stock panel.
 // The bar sits on the chosen monitor (primary by default): a hidden bar is clipped to its 1 px sliver so it
 // never spills onto a neighbour.
 // A thickness drag (bar edge or Icon size slider) moves the bar live and writes dconf once, at its end
@@ -69,8 +69,9 @@
 //   the theme's style classes .panel-button, .clock, .system-status-icon, .privacy-indicator, .screen-recording-indicator and
 //     .screen-sharing-indicator (stylesheet.css: the font color);
 //   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive') / ._onKeyPress() (overridden
-//     in our menu's subclass: keys toggle it only with the bar itself focused); Main.layoutManager.monitors' inFullscreen and global.window_group.visible
-//     (the bar's own visibility under fullscreen, which trackChrome() reads from the old allocation);
+//     in our menu's subclass: keys toggle it only with the bar itself focused); Main.layoutManager.monitors' inFullscreen,
+//     global.window_group.visible and global.display's 'in-fullscreen-changed' (the bar's own visibility under fullscreen: not
+//     trackFullscreen, which finds the bar's monitor from its position, wrong for a bar never allocated or slid out);
 //   our menu's boxpointer (get_allocation_box() before it is destroyed, as a menu opened in the same frame is still queued for relayout).
 // Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
 // longer uses them itself, so they are the likeliest GNOME 52 break; they still work on 50 and 51.
@@ -222,6 +223,9 @@ export default class OneBar extends Extension {
             this._on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
             this._on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
             // A drag's cover has the old stage size; an open menu would stay on the old monitor.
+            // (The window group is hidden by the overview and the lock screen.)
+            this._on(global.display, 'in-fullscreen-changed', () => this._hideUnderFullscreen());
+            this._on(global.window_group, 'notify::visible', () => this._hideUnderFullscreen());
             this._on(Main.layoutManager, 'monitors-changed',
                 () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
@@ -542,9 +546,8 @@ export default class OneBar extends Extension {
         // Reserve screen space (struts) only while auto-hide is off.
         Main.layoutManager.untrackChrome(bar);
         Main.layoutManager.trackChrome(bar,
-            {affectsStruts: !settings.get_boolean('auto-hide'), trackFullscreen: true});
-        // (trackChrome() found the bar's monitor from its old allocation, so it takes the new one's fullscreen state here.)
-        bar.visible = !(global.window_group.visible && monitor.inFullscreen);
+            {affectsStruts: !settings.get_boolean('auto-hide')});
+        this._hideUnderFullscreen();
         this._slide(sideChanged);   // a position change jumps instead of sliding across the screen
         this._setOrientation(vertical);
         this._setPopupSides(side);
@@ -565,6 +568,12 @@ export default class OneBar extends Extension {
                 this[prop] ? (this[prop] = this[prop].destroy()) : (this[prop] = new Widget()).build(side);
             this[prop]?.setSide(side);
         }
+    }
+
+    // Hidden under a fullscreen window on the bar's own monitor, as the stock panel is (not for the overview or the lock screen,
+    // which hide the window group). Not by trackChrome(), which looks the monitor up from where the bar lies.
+    _hideUnderFullscreen() {
+        this._bar.visible = !(global.window_group.visible && this._monitor?.inFullscreen);
     }
 
     // The stock hot corners size their barriers from panelBox, which is empty: use the bar thickness.

@@ -76,7 +76,9 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   the overview's own button. The overview's stock dash is hidden while one-bar runs.
 * **Hot corners** keep working, and Ctrl+Alt+Tab's "Top Bar" entry focuses the bar.
 * **Fullscreen**: the whole bar hides under a fullscreen window on its own monitor, like the stock panel, also when it is
-  enabled or moved there at that moment; one on another monitor leaves it shown.
+  enabled or moved there at that moment, and slid out; one on another monitor leaves it shown. The bar is not tracked with
+  `trackFullscreen`: that looks the monitor up from the bar's position, wrong for a bar never allocated or mostly on a neighbour;
+  it follows `monitor.inFullscreen` itself (`in-fullscreen-changed`, and the window group's visibility for the overview and the lock screen).
 
 ## Input
 

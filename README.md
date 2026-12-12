@@ -48,7 +48,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   its first icon has no texture yet, on which it would throw); removed on disable (the stock Dash's two label timers are cancelled then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another extension
   that patched the same methods after one-bar loses that patch when one-bar is disabled, until it is re-enabled itself.
 - The emptied stock `panelBox` reserves no space while one-bar is on (hidden, e.g. under a fullscreen window, it would keep reserving the
-  stock panel's height); it still hides under fullscreen windows, and is tracked as stock again on disable.
+  stock panel's height); it still hides under a fullscreen window, and is tracked as stock again on disable.
 - The stock hot corners get their barrier size from us (the emptied `panelBox` would make it 0 px); Ctrl+Alt+Tab's
   "Top Bar" entry is retargeted to the bar. Both are restored on disable.
 - The colors are an inline `color` and `background-color` on the bar (and a class that makes the buttons inherit it), none in the overview;
@@ -68,7 +68,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 - An edge drag puts a transparent actor over the stage, below the modal dialogs, until the button is released (a client
   window under the pointer would otherwise take the events), or until a dialog or menu takes the grab mid-drag (the drag
   then ends and keeps its value; the dialog stays clickable); it also makes a lost release harmless. The resize cursor is set on the bar only, never on the whole stage.
-- Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under fullscreen windows, as the stock panel does (also when it is enabled or moved onto the fullscreen monitor).
+- Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under a fullscreen window on its own monitor, as the stock panel does: also when it is enabled or moved onto that monitor, and when it is slid out by auto-hide (it follows its own monitor, not the neighbour it overlaps).
 - `disable()` undoes every change in reverse order (see `_do` in `extension.js`); a failing undo is logged
   and the rest still run, and a throw during `enable()` rolls back the same way. Each undo is registered before its
   change runs, so a change that throws halfway is undone too.
