@@ -1,10 +1,11 @@
 // Keyboard access: Ctrl+Alt+Tab focus group, Tab inside the bar, Escape, the Menu key, and the calendar / quick
 // settings shortcuts revealing an auto-hidden bar.
 import Clutter from 'gi://Clutter';
+import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
-import {harness, closeMenu, test, ok, eq, defer, fresh, inst, sleep, pressKey, keyEvent, panel, visiblePx, parkPointer, settings, dashIcons} from './lib.js';
+import {harness, closeMenu, click, test, ok, eq, defer, fresh, inst, sleep, pressKey, keyEvent, panel, visiblePx, parkPointer, settings, dashIcons} from './lib.js';
 
 const topBar = () => Main.ctrlAltTabManager._items.find(i => i.name === 'Top Bar');
 // What Ctrl+Alt+Tab does when "Top Bar" is chosen.
@@ -188,6 +189,97 @@ export const run = harness(async () => {
             await sleep(800);
             global.stage.set_key_focus(null);
         }
+    });
+    // What each focused actor does with the keys is its own; the settings menu must not toggle (the app icons are left out of Return and
+    // Space: they would launch the app).
+    await test('Return, Space and the arrow facing away from the edge toggle the settings menu only with the bar itself focused', async () => {
+        const E = await fresh({position: 'top'});
+        const P = panel().statusArea, away = Clutter.KEY_Down;
+        const targets = [[P.activities, [Clutter.KEY_Return, Clutter.KEY_space, away]], [E._dash.showAppsButton, [Clutter.KEY_Return, Clutter.KEY_space, away]],
+            [dashIcons()[0], [away]], [P.dateMenu, [Clutter.KEY_Return, Clutter.KEY_space, away]], [P.quickSettings, [Clutter.KEY_Return, Clutter.KEY_space, away]]];
+        for (const [actor, keys] of targets)
+            for (const key of keys) {
+                actor.grab_key_focus();
+                await pressKey(key);
+                await sleep(500);
+                ok(!E._menu.isOpen, `${actor.constructor.name}: key ${key} did not open the settings menu`);
+                Main.overview.visible && Main.overview.hide();
+                Main.panel.menuManager.activeMenu?.close(false);
+                await sleep(700);
+            }
+        E._bar.grab_key_focus();
+        ok(global.stage.key_focus === E._bar, `the bar itself has the key focus: ${global.stage.key_focus}`);
+        for (const key of [Clutter.KEY_Return, Clutter.KEY_space, away]) {
+            await pressKey(key);
+            ok(E._menu.isOpen, `key ${key} on the bar opens the menu`);
+            closeMenu(E._menu);
+            E._bar.grab_key_focus();
+        }
+        E._bar.grab_key_focus();
+        await pressKey(Clutter.KEY_Up);
+        ok(!E._menu.isOpen, 'the arrow toward the edge does not');
+        P.activities.grab_key_focus();
+        await pressKey(Clutter.KEY_Right);
+        ok(global.stage.key_focus !== P.activities && E._bar.contains(global.stage.key_focus), `Right still moves the focus inside the bar: ${global.stage.key_focus}`);
+        global.stage.set_key_focus(null);
+    });
+    // Return, Space and Escape on a menu item act on the press; the release then comes to whatever has the focus again.
+    await test('a key that acted in the settings menu is not acted on again by the previously focused actor, and the next key works at once', async () => {
+        const E = await fresh();
+        const P = panel().statusArea, starts = [P.activities, E._dash.showAppsButton, dashIcons()[0]], launched = [];
+        const rows = ['Reset colors', 'Auto-hide', 'Position', 'Icon size'];
+        const apps = Shell.AppSystem.get_default(), id = apps.connect('app-state-changed', (_s, app) => launched.push(app.get_id()));
+        defer(() => apps.disconnect(id));
+        for (const start of starts)
+            for (const key of [Clutter.KEY_Return, Clutter.KEY_space, Clutter.KEY_Escape])
+                for (const name of rows) {
+                    start.grab_key_focus();
+                    await pressKey(Clutter.KEY_Menu);
+                    if (start === dashIcons()[0]) {   // (the Menu key opens an app icon's own menu: use the bar's right click instead)
+                        closeMenu(start._menu);
+                        E._menu.open();
+                    }
+                    const item = E._menu._getMenuItems().find(i => i.label?.text === name);
+                    item.grab_key_focus();
+                    await pressKey(key);
+                    await sleep(500);
+                    const what = `${start.constructor.name}, key ${key}, ${name}`;
+                    ok(!Main.overview.visible, `no overview after: ${what}`);
+                    eq(launched, [], `no app started after: ${what}`);
+                    E._menu.isOpen && closeMenu(E._menu);
+                    settings().set_boolean('auto-hide', false);
+                    // A normal key right after: Return on Activities opens the overview at once.
+                    P.activities.grab_key_focus();
+                    await pressKey(Clutter.KEY_Return);
+                    await sleep(500);
+                    ok(Main.overview.visible, `Return on Activities works right after: ${what}`);
+                    Main.overview.hide();
+                    await sleep(800);
+                }
+        global.stage.set_key_focus(null);
+    });
+    await test('a menu closed by a click after keys in it leaves no stale dropped key release', async () => {
+        const E = await fresh();
+        const P = panel().statusArea;
+        for (const key of [Clutter.KEY_Return, Clutter.KEY_space, Clutter.KEY_Down]) {
+            await focusTopBar();
+            await pressKey(Clutter.KEY_Menu);
+            ok(E._menu.isOpen, 'menu open');
+            const sw = E._menu._getMenuItems().find(i => i.label?.text === 'Auto-hide');
+            sw.grab_key_focus();
+            await pressKey(key);   // (Return and Space toggle the switch and leave the menu open)
+            settings().set_boolean('auto-hide', false);
+            await click(960, 400);
+            await sleep(500);
+            ok(!E._menu.isOpen, 'closed by the click');
+            P.activities.grab_key_focus();
+            await pressKey(key === Clutter.KEY_Down ? Clutter.KEY_Return : key);
+            await sleep(500);
+            ok(Main.overview.visible, `the next key on Activities works at once after ${key}`);
+            Main.overview.hide();
+            await sleep(800);
+        }
+        global.stage.set_key_focus(null);
     });
     await test('a key typed on the bar while Return, pressed in the menu, is still held does not let its release through', async () => {
         const E = await fresh();
