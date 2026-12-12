@@ -47,6 +47,8 @@
 //     (translation_x: Yaru's charging battery glyph is drawn off-centre) / ._camera / ._volumeInput / ._location /
 //     ._remoteAccess (privacy indicators that block auto-hide; only these are watched);
 //   <indicator>.menu._boxPointer and Main.panel.menuManager.activeMenu (popup arrow side, open menus);
+//   Main.layoutManager.untrackChrome / trackChrome (on panelBox: no strut while we are on, tracked again as stock after) and ._trackedActors'
+//     order (panelBox moves to the end of it);
 //   Main.layoutManager.hotCorners (barrier size, which the stock code takes from the emptied panelBox);
 //   Main.overview.dash (we only hide it, again after any extension state change since Ubuntu Dock's disable()
 //     shows it; left alone when it is Ubuntu Dock's own dash, i.e. not a stock Dash) and its showAppsButton (our
@@ -144,6 +146,12 @@ export default class OneBar extends Extension {
             // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would never leave it.
             this._do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
                 () => global.focus_manager.remove_group(this._bar));
+            // The emptied panelBox must reserve nothing: while it is hidden (fullscreen) it keeps its old height, and the stock
+            // code goes on making a strut of it. It still follows fullscreen (the notification banners follow its visibility).
+            // The undo tracks it as stock does; both calls also work when the change never ran, and re-track the fullscreen state.
+            const track = struts => (Main.layoutManager.untrackChrome(Main.layoutManager.panelBox),
+                Main.layoutManager.trackChrome(Main.layoutManager.panelBox, {affectsStruts: struts, trackFullscreen: true}));
+            this._do(() => track(false), () => track(true));
             this._do(() => Main.layoutManager.panelBox.remove_child(panel), () => {
                 reparent(panel, Main.layoutManager.panelBox, 0);   // (also when the removal never ran)
                 // After a failed enable() panelBox is not reallocated (same frame), so the stock code would not resize the corners.
