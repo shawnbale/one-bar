@@ -61,13 +61,17 @@
 //   the stock Dash registering itself as a focus group (we remove it, so Tab moves through the whole bar);
 //   DashIcon._menu / ._popupMenuSide and Dash._dragPlaceholder / ._separator, with the methods patched
 //     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize,
-//     DashItemContainer.showLabel), all acting on our dash only. DashIcon inherits popupMenu from AppIcon:
+//     DashItemContainer.showLabel), all acting on our dash only (another Dash goes to the stock _adjustIconSize, unless its first icon has no
+//     texture yet, which makes the stock method throw). DashIcon inherits popupMenu from AppIcon:
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
 //   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
 //   the theme's style classes .panel-button, .clock, .system-status-icon, .privacy-indicator, .screen-recording-indicator and
 //     .screen-sharing-indicator (stylesheet.css: the font color);
-//   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
+//   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive') / ._onKeyPress() (overridden
+//     in our menu's subclass: it makes no key toggle the menu); Main.layoutManager.monitors' inFullscreen and global.window_group.visible
+//     (the bar's own visibility under fullscreen, which trackChrome() reads from the old allocation);
+//   our menu's boxpointer (get_allocation_box() before it is destroyed, as a menu opened in the same frame is still queued for relayout).
 // Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
 // longer uses them itself, so they are the likeliest GNOME 52 break; they still work on 50 and 51.
 import Clutter from 'gi://Clutter';
@@ -101,10 +105,6 @@ const cssColor = s => {
 const COLORS = {'panel-color': 'Panel color', 'text-color': 'Font/system icons color'};   // setting -> menu text and picker title
 const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 
-export default class OneBar extends Extension {
-    // The undo stack: enable() makes each change as `_do(change, undo)`, so an auditor can check the
-    // pair locally (the undo sits next to what it reverses). disable() pops and runs the undos in
-    // reverse order and carries on past any that throw, so one failed undo cannot leave the panel off.
 // The stock menu toggles itself on Return, Space and the arrow facing away from the edge pressed on its source actor (50: a
 // key-press-event handler, 51: a KeyController), i.e. on those keys when the focused button under the bar did not take them (Activities
 // acts on the release). Only the Menu key (enable()) and a right-click open ours.
@@ -114,6 +114,10 @@ class BarMenu extends PopupMenu.PopupMenu {
     }
 }
 
+export default class OneBar extends Extension {
+    // The undo stack: enable() makes each change as `_do(change, undo)`, so an auditor can check the
+    // pair locally (the undo sits next to what it reverses). disable() pops and runs the undos in
+    // reverse order and carries on past any that throw, so one failed undo cannot leave the panel off.
     // A throw inside enable() runs the same rollback for the changes made so far. The undo is registered
     // before its change runs, so a change that throws halfway is undone too: every undo must cope with a
     // change that did not finish (or did not start).
@@ -206,6 +210,9 @@ class BarMenu extends PopupMenu.PopupMenu {
                 // Only switch items are bound: 'state', and by bind() also 'sensitive' (the key's writability).
                 // Unbind both, so the destroyed menu isn't written to.
                 this._menu?._getMenuItems().forEach(i => i.state !== undefined && ['state', 'sensitive'].forEach(p => Gio.Settings.unbind(i, p)));
+                // A menu opened in this frame has queued a relayout and never been allocated: destroyed so, the Shell would go on to
+                // measure the dead BoxPointer (stock PopupMenu does it too). Allocating it first settles that.
+                this._menu?.actor.get_allocation_box();
                 this._menu?.destroy();
             });
             // A click on Show Apps opens the app grid (from the window picker too, through the overview's own Show Apps
@@ -219,9 +226,6 @@ class BarMenu extends PopupMenu.PopupMenu {
                 () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
             // (_apply() resizes them too.)
-                // A menu opened in this frame has queued a relayout and never been allocated: destroyed so, the Shell would go on to
-                // measure the dead BoxPointer (stock PopupMenu does it too). Allocating it first settles that.
-                this._menu?.actor.get_allocation_box();
             this._on(Main.layoutManager.panelBox, 'notify::allocation', () => this._sizeCorners());
             this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
@@ -262,6 +266,14 @@ class BarMenu extends PopupMenu.PopupMenu {
             this._on(this._bar, 'captured-event', (_bar, e) => e.type() === KEY_PRESS &&
                 e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
                 ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
+            // A key that acted in the menu (Return or Space on an item closes it) gets its release here once the focus is back on
+            // the bar (Activities would toggle the overview, a button would click again): that release is dropped.
+            this._on(this._bar, 'captured-event', (_bar, e) => {
+                const type = e.type(), drop = type === KEY_RELEASE && e.get_key_symbol() === this._menuKey;
+                if (type === KEY_PRESS || drop)   // (a key pressed on the bar itself has its own release)
+                    this._menuKey = null;
+                return drop ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+            });
             this._on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
             // A grab (modal dialog, menu) opened mid edge-drag takes the release: end the drag then.
             this._on(global.stage, 'notify::key-focus', () => (Main.modalCount > 0 && this._dragCover && this._endDrag(), this._scheduleAutoHide()));
@@ -278,14 +290,6 @@ class BarMenu extends PopupMenu.PopupMenu {
             // A power icon, so the quick-settings button is recognisable (the stock one shows the battery on laptops;
             // with no battery it already shows this very icon, so ours is shown only while the battery toggle is).
             // The stock system indicator may not exist yet at login: hook it when it lands in the box.
-            // A key that acted in the menu (Return or Space on an item closes it) gets its release here once the focus is back on
-            // the bar (Activities would toggle the overview, a button would click again): that release is dropped.
-            this._on(this._bar, 'captured-event', (_bar, e) => {
-                const type = e.type(), drop = type === KEY_RELEASE && e.get_key_symbol() === this._menuKey;
-                if (type === KEY_PRESS || drop)   // (a key pressed on the bar itself has its own release)
-                    this._menuKey = null;
-                return drop ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
-            });
             // Order: with a battery, the system indicator leads the non-privacy icons and the power icon ends the group;
             // without one the system indicator itself shows the power glyph and ends the group. Disable puts it back
             // last, where the stock shell adds it.
@@ -383,6 +387,8 @@ class BarMenu extends PopupMenu.PopupMenu {
             // dash hidden under a fullscreen window has none yet; without any, keep the current size). The stock method throws
             // on a first icon without one (the overview's dash, hidden by us), which would stop its _redisplay() before the new icons show.
             const probe = items.find(a => a.child._delegate.icon.icon);
+            if (ext._dash !== this || this._maxWidth < 0)
+                return probe === items[0] ? orig.call(this) : undefined;
             if (!probe)
                 return;
             const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
@@ -396,8 +402,6 @@ class BarMenu extends PopupMenu.PopupMenu {
             this.emit('icon-size-changed');
             items.forEach(a => a.child._delegate.icon.setIconSize(size));
             ext._sizeSeparator();
-            if (ext._dash !== this || this._maxWidth < 0)
-                return probe === items[0] ? orig.call(this) : undefined;
         });
         inject.overrideMethod(DashItemContainer.prototype, 'showLabel', orig => function (...args) {
             orig.apply(this, args);
@@ -465,6 +469,7 @@ class BarMenu extends PopupMenu.PopupMenu {
         // The menu actor must be on the stage (uiGroup) to render, but stays hidden until opened.
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
+        menu.actor.connect('captured-event', (_actor, e) => (e.type() === KEY_PRESS && (this._menuKey = e.get_key_symbol()), Clutter.EVENT_PROPAGATE));
     }
 
     // GTK's color dialog in a helper process, starting from the chosen color, else the theme's. One at a time. Its result is dropped
@@ -475,6 +480,7 @@ class BarMenu extends PopupMenu.PopupMenu {
         overview && bar.remove_style_pseudo_class('overview');   // (the theme's look in the overview is transparent: ask for the one outside it)
         const theme = panel ? bar.get_theme_node().get_background_color()
             : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
+        overview && bar.add_style_pseudo_class('overview');
         const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
             cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
         picker.communicate_utf8_async(null, null, (_picker, res) => {
@@ -484,12 +490,10 @@ class BarMenu extends PopupMenu.PopupMenu {
     }
 
     // The bar's thickness in logical px: an edge or slider drag's in-progress value, else the stored one.
-        menu.actor.connect('captured-event', (_actor, e) => (e.type() === KEY_PRESS && (this._menuKey = e.get_key_symbol()), Clutter.EVENT_PROPAGATE));
     _thickness() {
         return this._liveThickness ?? this._settings.get_int('thickness');
     }
 
-        overview && bar.add_style_pseudo_class('overview');
     // End a drag's live thickness: store it (one dconf write per drag) and let the stored value rule again.
     _commitThickness() {
         const t = this._liveThickness;
@@ -539,6 +543,8 @@ class BarMenu extends PopupMenu.PopupMenu {
         Main.layoutManager.untrackChrome(bar);
         Main.layoutManager.trackChrome(bar,
             {affectsStruts: !settings.get_boolean('auto-hide'), trackFullscreen: true});
+        // (trackChrome() found the bar's monitor from its old allocation, so it takes the new one's fullscreen state here.)
+        bar.visible = !(global.window_group.visible && monitor.inFullscreen);
         this._slide(sideChanged);   // a position change jumps instead of sliding across the screen
         this._setOrientation(vertical);
         this._setPopupSides(side);
@@ -568,8 +574,6 @@ class BarMenu extends PopupMenu.PopupMenu {
 
     // The stock separator is a vertical rule as tall as an icon; in a vertical bar it must be a thin horizontal one.
     _sizeSeparator() {
-        // (trackChrome() found the bar's monitor from its old allocation, so it takes the new one's fullscreen state here.)
-        bar.visible = !(global.window_group.visible && monitor.inFullscreen);
         this._dash._separator?.set_height(this._edgeDir[0] ? 1 : this._dash.iconSize);
     }
 

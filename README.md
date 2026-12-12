@@ -22,7 +22,7 @@ Tab moves focus through the whole bar, the Menu key opens its settings menu, Esc
   the theme's red and orange with a light text (`#fafafb`), whatever the theme's shades are. The theme's white highlight of a hovered or
   focused button is not adapted: it hardly shows on a light panel color, nor do the orange privacy
   indicators on an orange one. In the overview the bar has the
-  theme's look; "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again.
+  theme's look (the color picker still starts from the theme's color outside it); "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again.
 
 ## Install
 1. Clone, symlink or copy this directory to `~/.local/share/gnome-shell/extensions/one-bar@user.local`, e.g.
@@ -44,7 +44,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 - Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50", "51"]`; one codebase, no version checks: it feature-detects).
 - `InjectionManager` patches of `DashIcon.popupMenu`, `Dash.handleDragOver` (vertical reordering), `Dash._adjustIconSize`
   (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`:
-  installed on the shared classes but acting only on our own dash; removed on disable (the stock Dash's two label timers are cancelled
+  installed on the shared classes but acting only on our own dash (any other `Dash` gets the stock `_adjustIconSize`, but is skipped while its first icon has no texture yet, which makes the stock method throw); removed on disable (the stock Dash's two label timers are cancelled
   then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another extension
   that patched the same methods after One Bar loses that patch when One Bar is disabled, until it is re-enabled itself.
 - The emptied stock `panelBox` reserves no space while One Bar is on (hidden, e.g. under a fullscreen window, it would keep reserving the
@@ -68,7 +68,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 - An edge drag puts a transparent actor over the stage, below the modal dialogs, until the button is released (a client
   window under the pointer would otherwise take the events), or until a dialog or menu takes the grab mid-drag (the drag
   then ends and keeps its value; the dialog stays clickable); it also makes a lost release harmless. The resize cursor is set on the bar only, never on the whole stage.
-- Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under fullscreen windows, as the stock panel does.
+- Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under fullscreen windows, as the stock panel does (also when it is enabled or moved onto the fullscreen monitor).
 - `disable()` undoes every change in reverse order (see `_do` in `extension.js`); a failing undo is logged
   and the rest still run, and a throw during `enable()` rolls back the same way. Each undo is registered before its
   change runs, so a change that throws halfway is undone too.
