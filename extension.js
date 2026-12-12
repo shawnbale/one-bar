@@ -88,7 +88,7 @@ import {ClockBubble, OverflowTray, reparent} from './widgets.js';
 
 // edge name -> (dx, dy), the unit vector from the screen centre toward that edge.
 const EDGES = {top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0]};
-const {MOTION, BUTTON_PRESS, BUTTON_RELEASE} = Clutter.EventType;
+const {MOTION, BUTTON_PRESS, BUTTON_RELEASE, KEY_PRESS, KEY_RELEASE} = Clutter.EventType;
 const HIDE_DELAY_MS = 600;  // pointer must have left the bar this long before auto-hide slides it out
 const PANEL_EM = 2.2;   // the theme's panel height in em (Yaru: #panel {height: 2.2em})
 const MIN_PX = 32, MAX_PX = 128;   // bar thickness range in logical px (the schema's range)
@@ -121,7 +121,7 @@ export default class OneBar extends Extension {
         this._undo = [];
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
         this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
-            this._liveThickness = this._monitor = this._picker = null;
+            this._liveThickness = this._monitor = this._picker = this._menuKey = null;
         this._edgeDir = [0, 0], this._thicknessPx = 0, this._vertical = false, this._clockWrites = this._clockSince = 0;   // no edge until _apply() finds a monitor
         try {
             const panel = Main.panel, ctx = St.ThemeContext.get_for_stage(global.stage);
@@ -247,7 +247,7 @@ export default class OneBar extends Extension {
             });
             // The Menu key opens the settings menu from the focused bar; St stops it at the focused widget, so it is caught
             // on its way down. An app icon keeps its own app menu.
-            this._on(this._bar, 'captured-event', (_bar, e) => e.type() === Clutter.EventType.KEY_PRESS &&
+            this._on(this._bar, 'captured-event', (_bar, e) => e.type() === KEY_PRESS &&
                 e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
                 ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
             this._on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
@@ -266,6 +266,14 @@ export default class OneBar extends Extension {
             // A power icon, so the quick-settings button is recognisable (the stock one shows the battery on laptops;
             // with no battery it already shows this very icon, so ours is shown only while the battery toggle is).
             // The stock system indicator may not exist yet at login: hook it when it lands in the box.
+            // A key that acted in the menu (Return or Space on an item closes it) gets its release here once the focus is back on
+            // the bar (Activities would toggle the overview, a button would click again): that release is dropped.
+            this._on(this._bar, 'captured-event', (_bar, e) => {
+                const type = e.type(), drop = type === KEY_RELEASE && e.get_key_symbol() === this._menuKey;
+                if (type === KEY_PRESS || drop)   // (a key pressed on the bar itself has its own release)
+                    this._menuKey = null;
+                return drop ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+            });
             // Order: with a battery, the system indicator leads the non-privacy icons and the power icon ends the group;
             // without one the system indicator itself shows the power glyph and ends the group. Disable puts it back
             // last, where the stock shell adds it.
@@ -461,6 +469,7 @@ export default class OneBar extends Extension {
     }
 
     // The bar's thickness in logical px: an edge or slider drag's in-progress value, else the stored one.
+        menu.actor.connect('captured-event', (_actor, e) => (e.type() === KEY_PRESS && (this._menuKey = e.get_key_symbol()), Clutter.EVENT_PROPAGATE));
     _thickness() {
         return this._liveThickness ?? this._settings.get_int('thickness');
     }
