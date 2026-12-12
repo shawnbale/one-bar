@@ -76,9 +76,9 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   the overview's own button. The overview's stock dash is hidden while one-bar runs.
 * **Hot corners** keep working, and Ctrl+Alt+Tab's "Top Bar" entry focuses the bar.
 * **Fullscreen**: the whole bar hides under a fullscreen window on its own monitor, like the stock panel, also when it is
-  enabled or moved there at that moment, and slid out; one on another monitor leaves it shown. The bar is not tracked with
-  `trackFullscreen`: that looks the monitor up from the bar's position, wrong for a bar never allocated or mostly on a neighbour;
-  it follows `monitor.inFullscreen` itself (`in-fullscreen-changed`, and the window group's visibility for the overview and the lock screen).
+  enabled or moved there at that moment, and slid out; one on another monitor leaves it shown. Not `trackFullscreen`, which looks
+  the monitor up from the bar's position (wrong for a bar never allocated or mostly on a neighbour). The bar follows
+  `monitor.inFullscreen` itself, on `in-fullscreen-changed` and on the window group's visibility (hidden by the overview and the lock screen).
 
 ## Input
 
@@ -88,8 +88,8 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   dialogs; a dialog or menu that takes the grab ends the drag, which keeps its value.
 * **Settings menu**: right-click on the bar's own background (not on an icon or indicator), or the Menu key while the
   bar has focus (an app icon keeps its own menu for that key). Return, Space and the arrow pointing away from the edge
-  open it only with the bar itself focused, never from a button in it, and the release of a key that chose an item does
-  not reach the button that had the focus. Items: "Minimize all windows", "Position", "Show on",
+  open it only with the bar itself focused, never from a button in it, and neither the repeats nor the release of a key that chose an item
+  reach the button that had the focus. Items: "Minimize all windows", "Position", "Show on",
   "Icon size", "Auto-hide", "Overflow tray", "Clock bubble on hover", then, after a separator, "Panel color",
   "Font/system icons color" and "Reset colors". Minimizing covers the active workspace's
   normal windows that can be minimized and are not skip-taskbar.
@@ -153,7 +153,8 @@ halfway. Both are plain JS classes.
 * `disable()` is synchronous: it runs the undos in reverse order, logs one that throws and carries on. A throw in
   `enable()` runs the same rollback. Afterwards the shell looks and behaves exactly as before, any number of times
   (GNOME disables extensions on screen lock).
-* Stock methods are patched only through `InjectionManager` and act on our own dash only.
+* Stock methods are patched only through `InjectionManager` and act stock on any dash but ours (except that `_adjustIconSize` skips a
+  foreign dash whose first icon has no texture yet, on which the stock method throws).
 * Signals on Shell objects use `connectObject`; plain `connect` is only for actors one-bar creates and destroys itself.
 * Never key a WeakMap or WeakSet by GJS actor wrappers: they can be collected.
 * The extension writes only its own GSettings, uses no network or files, and runs one subprocess, the color picker. (The

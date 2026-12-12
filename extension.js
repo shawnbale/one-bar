@@ -47,7 +47,7 @@
 //     (translation_x: Yaru's charging battery glyph is drawn off-centre) / ._camera / ._volumeInput / ._location /
 //     ._remoteAccess (privacy indicators that block auto-hide; only these are watched);
 //   <indicator>.menu._boxPointer and Main.panel.menuManager.activeMenu (popup arrow side, open menus);
-//   Main.layoutManager.panelBox (tracked as chrome without a strut, then as stock again: it moves to the end of _trackedActors);
+//   Main.layoutManager.panelBox (tracked again without a strut, and as stock on disable: it ends up last in _trackedActors);
 //   Main.layoutManager.hotCorners (barrier size, which the stock code takes from the emptied panelBox);
 //   Main.overview.dash (we only hide it, again after any extension state change since Ubuntu Dock's disable()
 //     shows it; left alone when it is Ubuntu Dock's own dash, i.e. not a stock Dash) and its showAppsButton (our
@@ -60,18 +60,18 @@
 //     colored like the workspace dots) and _delegate.icon (BaseIcon: .icon, .setIconSize);
 //   the stock Dash registering itself as a focus group (we remove it, so Tab moves through the whole bar);
 //   DashIcon._menu / ._popupMenuSide and Dash._dragPlaceholder / ._separator, with the methods patched
-//     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize,
-//     DashItemContainer.showLabel), all acting on our dash only (another Dash goes to the stock _adjustIconSize, unless its first icon has no
-//     texture yet, which makes the stock method throw). DashIcon inherits popupMenu from AppIcon:
+//     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize, DashItemContainer.showLabel); they
+//     act stock on any dash but ours, except that _adjustIconSize skips a foreign dash whose first icon has no texture yet (the
+//     stock method would throw). DashIcon inherits popupMenu from AppIcon:
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
 //   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
 //   the theme's style classes .panel-button, .clock, .system-status-icon, .privacy-indicator, .screen-recording-indicator and
 //     .screen-sharing-indicator (stylesheet.css: the font color);
-//   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive') / ._onKeyPress() (overridden
-//     in our menu's subclass: keys toggle it only with the bar itself focused); Main.layoutManager.monitors' inFullscreen,
-//     global.window_group.visible and global.display's 'in-fullscreen-changed' (the bar's own visibility under fullscreen: not
-//     trackFullscreen, which finds the bar's monitor from its position, wrong for a bar never allocated or slid out);
+//   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive');
+//   PopupMenu._onKeyPress() (overridden in our menu's subclass: keys toggle it only with the bar itself focused);
+//   Main.layoutManager.monitors' inFullscreen, global.window_group.visible and global.display's 'in-fullscreen-changed' (the bar
+//     hides itself under fullscreen: trackFullscreen would look its monitor up from its position, wrong for a new or slid-out bar);
 //   our menu's boxpointer (get_allocation_box() before it is destroyed, as a menu opened in the same frame is still queued for relayout).
 // Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
 // longer uses them itself, so they are the likeliest GNOME 52 break; they still work on 50 and 51.
@@ -162,13 +162,13 @@ export default class OneBar extends Extension {
             // The emptied panelBox must reserve nothing: while it is hidden (fullscreen) it keeps its old height, and the stock
             // code goes on making a strut of it. It still follows fullscreen (the notification banners follow its visibility).
             // (Untracking an untracked actor does nothing, so the undo also works when the change never ran or stopped halfway.)
-            const track = struts => (Main.layoutManager.untrackChrome(Main.layoutManager.panelBox),
-                Main.layoutManager.trackChrome(Main.layoutManager.panelBox, {affectsStruts: struts, trackFullscreen: true}));
+            const {layoutManager: lm} = Main, {panelBox} = lm, track = struts => (lm.untrackChrome(panelBox),
+                lm.trackChrome(panelBox, {affectsStruts: struts, trackFullscreen: true}));
             this._do(() => track(false), () => track(true));
-            this._do(() => Main.layoutManager.panelBox.remove_child(panel), () => {
-                reparent(panel, Main.layoutManager.panelBox, 0);   // (also when the removal never ran)
+            this._do(() => panelBox.remove_child(panel), () => {
+                reparent(panel, panelBox, 0);   // (also when the removal never ran)
                 // After a failed enable() panelBox is not reallocated (same frame), so the stock code would not resize the corners.
-                Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(Main.layoutManager.panelBox.height));
+                lm.hotCorners.forEach(c => c?.setBarrierSize(panelBox.height));
             });
             // Activities (in the left box), then Show Apps (taken out of the dash; it dies with the bar), then the icons.
             // Each panel box sits in a wrapper of ours that never expands: the stock boxes' expand flags are computed from their
@@ -212,7 +212,7 @@ export default class OneBar extends Extension {
                 // Unbind both, so the destroyed menu isn't written to.
                 this._menu?._getMenuItems().forEach(i => i.state !== undefined && ['state', 'sensitive'].forEach(p => Gio.Settings.unbind(i, p)));
                 // A menu opened in this frame has queued a relayout and never been allocated: destroyed so, the Shell would go on to
-                // measure the dead BoxPointer (stock PopupMenu does it too). Allocating it first settles that.
+                // measure the dead BoxPointer (a stock menu destroyed in the frame it opens has the same problem). Allocating it first settles that.
                 this._menu?.actor.get_allocation_box();
                 this._menu?.destroy();
             });
@@ -230,7 +230,7 @@ export default class OneBar extends Extension {
                 () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
             // (_apply() resizes them too.)
-            this._on(Main.layoutManager.panelBox, 'notify::allocation', () => this._sizeCorners());
+            this._on(panelBox, 'notify::allocation', () => this._sizeCorners());
             this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
             this._on(ctx, 'changed', () => this._apply());
@@ -270,9 +270,9 @@ export default class OneBar extends Extension {
             this._on(this._bar, 'captured-event', (_bar, e) => e.type() === KEY_PRESS &&
                 e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
                 ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
-            // A key that acted in the menu (Return or Space on an item closes it) gets its repeated presses and its release here once
-            // the focus is back on the bar (Activities would toggle the overview, a button would click again): they are dropped.
-            // Only a new press of that key (not a repeat) has its own release.
+            // A key that acted in the menu (_buildMenu() records it; Return or Space on an item closes it) gets its repeated presses
+            // and its release here once the focus is back on the bar (Activities would toggle the overview, a button would click
+            // again): they are dropped. Only a new press of that key (not a repeat) has its own release.
             this._on(this._bar, 'captured-event', (_bar, e) => {
                 const type = e.type(), key = (type === KEY_PRESS || type === KEY_RELEASE) && e.get_key_symbol() === this._menuKey;
                 const repeat = key && type === KEY_PRESS && e.get_flags() & Clutter.EventFlags.FLAG_REPEATED;
@@ -481,11 +481,11 @@ export default class OneBar extends Extension {
     // when it comes after disable() or a newer choice, and when it is no color (cancelled: it prints nothing).
     _pick(key, title) {
         this._picker?.force_exit();
-        const panel = key === 'panel-color', bar = this._bar, overview = bar.has_style_pseudo_class('overview');
-        overview && bar.remove_style_pseudo_class('overview');   // (the theme's look in the overview is transparent: ask for the one outside it)
+        const panel = key === 'panel-color', bar = this._bar, inOverview = bar.has_style_pseudo_class('overview');
+        inOverview && bar.remove_style_pseudo_class('overview');   // (the theme's look in the overview is transparent: ask for the one outside it)
         const theme = panel ? bar.get_theme_node().get_background_color()
             : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
-        overview && bar.add_style_pseudo_class('overview');
+        inOverview && bar.add_style_pseudo_class('overview');
         const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
             cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
         picker.communicate_utf8_async(null, null, (_picker, res) => {

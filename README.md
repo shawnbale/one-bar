@@ -3,7 +3,8 @@
 A GNOME Shell 50 and 51 extension that merges the top panel and the dock into one bar on any screen edge
 (top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings, ending in the power glyph]`.
 Optional auto-hide, an overflow tray for third-party indicators, and a clock bubble (hover the clock for 1.5 s).
-Tab moves focus through the whole bar, the Menu key opens its settings menu (Return, Space and the arrow pointing away from the edge do so only with the bar itself focused, not from a button in it), Escape returns focus to the window; the top-left hot corner keeps working.
+Tab moves focus through the whole bar, the Menu key opens its settings menu, Escape returns focus to the window; the top-left hot corner keeps working.
+Return, Space and the arrow pointing away from the edge also open the settings menu, but only with the bar itself focused, not from a button in it.
 - **Resize**: drag the bar's inner edge, or use the "Icon size" slider (the same setting, 32..128 px). Either way the bar
   follows live and the setting is written to dconf once, when the drag ends (the slider's arrow keys and scroll steps write once per step). App icons, the panel's own icons, the clock
   and the Activities dots all scale with the thickness (the accessibility text-scaling-factor is not followed).
@@ -43,10 +44,11 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   pin, unpin or reorder icons, and the stock app grid then rewrites `org.gnome.shell app-picker-layout`.
 - Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50", "51"]`; one codebase, no version checks: it feature-detects).
 - `InjectionManager` patches of `DashIcon.popupMenu`, `Dash.handleDragOver` (vertical reordering), `Dash._adjustIconSize`
-  (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`:
-  installed on the shared classes but acting only on our own dash (any other `Dash` gets the stock `_adjustIconSize`, skipped while
-  its first icon has no texture yet, on which it would throw); removed on disable (the stock Dash's two label timers are cancelled then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another extension
-  that patched the same methods after one-bar loses that patch when one-bar is disabled, until it is re-enabled itself.
+  (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`: installed on the shared
+  classes, but any `Dash` but ours gets the stock behaviour (except that `_adjustIconSize` skips one whose first icon has no
+  texture yet, on which the stock method would throw). They are removed on disable (the stock Dash's two label timers are
+  cancelled then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another
+  extension that patched the same methods after one-bar loses that patch when one-bar is disabled, until it is re-enabled itself.
 - The emptied stock `panelBox` reserves no space while one-bar is on (hidden, e.g. under a fullscreen window, it would keep reserving the
   stock panel's height); it still hides under a fullscreen window, and is tracked as stock again on disable.
 - The stock hot corners get their barrier size from us (the emptied `panelBox` would make it 0 px); Ctrl+Alt+Tab's
