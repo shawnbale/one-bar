@@ -250,7 +250,7 @@ export const run = harness(async () => {
         global.stage.set_key_focus(null);
     });
     // A key held for a moment, as by a person (pressKey sends the release at once).
-    const hold = async key => (await keyEvent(key, true, 150), await keyEvent(key));
+    const hold = async key => (await keyEvent(key, true, 150), await keyEvent(key, false));
     // Return, Space and Escape on a menu item act on the press; the release then comes to whatever has the focus again.
     // Six rounds: each starting actor, key and row at least once.
     await test('a key that acted in the settings menu is not acted on again by the previously focused actor, and the next key works at once', async () => {

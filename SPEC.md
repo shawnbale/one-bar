@@ -88,9 +88,8 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   dialogs; a dialog or menu that takes the grab ends the drag, which keeps its value.
 * **Settings menu**: right-click on the bar's own background (not on an icon or indicator), or the Menu key while the
   bar has focus (an app icon keeps its own menu for that key). Return, Space and the arrow pointing away from the edge
-  open it only with the bar itself focused, never from a button in it, and neither the repeats nor the release of a key that chose an item
-  reach the button that had the focus. Items: "Minimize all windows", "Position", "Show on",
-  "Icon size", "Auto-hide", "Overflow tray", "Clock bubble on hover", then, after a separator, "Panel color",
+  open it only with the bar itself focused, never from a button in it, and neither the repeats nor the release of a key
+  that chose an item reach the button that had the focus. Items: "Minimize all windows", "Position", "Show on", "Icon size", "Auto-hide", "Overflow tray", "Clock bubble on hover", then, after a separator, "Panel color",
   "Font/system icons color" and "Reset colors". Minimizing covers the active workspace's
   normal windows that can be minimized and are not skip-taskbar.
 * **Keyboard**: the bar is one focus group, so Tab moves through all of it; Escape returns focus to the window.
