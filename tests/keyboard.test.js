@@ -223,6 +223,15 @@ export const run = harness(async () => {
         ok(global.stage.key_focus !== P.activities && E._bar.contains(global.stage.key_focus), `Right still moves the focus inside the bar: ${global.stage.key_focus}`);
         global.stage.set_key_focus(null);
     });
+    // A key held for a moment, as by a person: the release comes after the press has been handled (pressKey sends both at once).
+    let kbd;
+    const hold = async key => {
+        kbd ??= global.stage.get_context().get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        kbd.notify_keyval(global.get_current_time() * 1000, key, Clutter.KeyState.PRESSED);
+        await sleep(150);
+        kbd.notify_keyval(global.get_current_time() * 1000, key, Clutter.KeyState.RELEASED);
+        await sleep(300);
+    };
     // Return, Space and Escape on a menu item act on the press; the release then comes to whatever has the focus again.
     await test('a key that acted in the settings menu is not acted on again by the previously focused actor, and the next key works at once', async () => {
         const E = await fresh();
@@ -241,7 +250,7 @@ export const run = harness(async () => {
                     }
                     const item = E._menu._getMenuItems().find(i => i.label?.text === name);
                     item.grab_key_focus();
-                    await pressKey(key);
+                    await hold(key);
                     await sleep(500);
                     const what = `${start.constructor.name}, key ${key}, ${name}`;
                     ok(!Main.overview.visible, `no overview after: ${what}`);
@@ -250,7 +259,7 @@ export const run = harness(async () => {
                     settings().set_boolean('auto-hide', false);
                     // A normal key right after: Return on Activities opens the overview at once.
                     P.activities.grab_key_focus();
-                    await pressKey(Clutter.KEY_Return);
+                    await hold(Clutter.KEY_Return);
                     await sleep(500);
                     ok(Main.overview.visible, `Return on Activities works right after: ${what}`);
                     Main.overview.hide();
@@ -267,13 +276,13 @@ export const run = harness(async () => {
             ok(E._menu.isOpen, 'menu open');
             const sw = E._menu._getMenuItems().find(i => i.label?.text === 'Auto-hide');
             sw.grab_key_focus();
-            await pressKey(key);   // (Return and Space toggle the switch and leave the menu open)
+            await hold(key);   // (Return and Space toggle the switch and leave the menu open)
             settings().set_boolean('auto-hide', false);
             await click(960, 400);
             await sleep(500);
             ok(!E._menu.isOpen, 'closed by the click');
             P.activities.grab_key_focus();
-            await pressKey(key === Clutter.KEY_Down ? Clutter.KEY_Return : key);
+            await hold(key === Clutter.KEY_Down ? Clutter.KEY_Return : key);
             await sleep(500);
             ok(Main.overview.visible, `the next key on Activities works at once after ${key}`);
             Main.overview.hide();
