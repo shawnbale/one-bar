@@ -273,10 +273,9 @@ export default class OneBar extends Extension {
             // A key that acted in the menu (Return or Space on an item closes it) gets its release here once the focus is back on
             // the bar (Activities would toggle the overview, a button would click again): that release is dropped.
             this._on(this._bar, 'captured-event', (_bar, e) => {
-                const type = e.type(), drop = type === KEY_RELEASE && e.get_key_symbol() === this._menuKey;
-                if (type === KEY_PRESS || drop)   // (a key pressed on the bar itself has its own release)
-                    this._menuKey = null;
-                return drop ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+                const type = e.type(), same = (type === KEY_PRESS || type === KEY_RELEASE) && e.get_key_symbol() === this._menuKey;
+                same && (this._menuKey = null);   // (a press of that key again has its own release)
+                return same && type === KEY_RELEASE ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
             });
             this._on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
             // A grab (modal dialog, menu) opened mid edge-drag takes the release: end the drag then.
