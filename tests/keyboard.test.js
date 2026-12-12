@@ -223,6 +223,33 @@ export const run = harness(async () => {
         ok(global.stage.key_focus !== P.activities && E._bar.contains(global.stage.key_focus), `Right still moves the focus inside the bar: ${global.stage.key_focus}`);
         global.stage.set_key_focus(null);
     });
+    // Held past the repeat delay, Return sends repeated presses (Clutter.EventFlags.FLAG_REPEATED; a virtual keyboard does repeat them).
+    await test('Return held on a menu item past the repeat delay does nothing to the previously focused button, before or after its release', async () => {
+        const E = await fresh();
+        const P = panel().statusArea, repeats = [];
+        const id = global.stage.connect('captured-event', (_s, e) => (e.type() === Clutter.EventType.KEY_PRESS && e.get_flags() & Clutter.EventFlags.FLAG_REPEATED && repeats.push(1), Clutter.EVENT_PROPAGATE));
+        defer(() => global.stage.disconnect(id));
+        for (const start of [P.activities, E._dash.showAppsButton]) {
+            const was = start.checked, what = start.constructor.name;
+            start.grab_key_focus();
+            await pressKey(Clutter.KEY_Menu);
+            E._menu._getMenuItems().find(i => i.label?.text === 'Reset colors').grab_key_focus();
+            repeats.length = 0;
+            await keyEvent(Clutter.KEY_Return, true, 1500);
+            ok(repeats.length > 0, 'the held key repeats');
+            ok(!E._menu.isOpen && global.stage.key_focus === start, `${what}: menu closed, focus back`);
+            ok(!Main.overview.visible && !start.pressed, `${what}: nothing pressed while the key is held`);
+            await keyEvent(Clutter.KEY_Return, false, 500);
+            ok(!Main.overview.visible && !start.pressed && start.checked === was, `${what}: nothing after the release`);
+            P.activities.grab_key_focus();
+            await pressKey(Clutter.KEY_Return);
+            await sleep(500);
+            ok(Main.overview.visible, `${what}: a normal press on Activities works at once`);
+            Main.overview.hide();
+            await sleep(800);
+        }
+        global.stage.set_key_focus(null);
+    });
     // A key held for a moment, as by a person: the release comes after the press has been handled (pressKey sends both at once).
     let kbd;
     const hold = async key => {
