@@ -477,7 +477,12 @@ export const run = harness(async () => {
     await test('the stock panel reserves its space again after One Bar, also when enabled with its box hidden', async () => {
         const {panelBox} = Main.layoutManager;
         await disable();
-        await sleep(400);
+        // An overview round trip: earlier tests changed the favourites, and the overview's dash rebuilds its icons (and their labels
+        // in uiGroup) when shown, or else within 20 s, in the middle of this test.
+        Main.overview.show();
+        await sleep(1000);
+        Main.overview.hide();
+        await sleep(1000);
         const base = snapshot(), stock = workArea();
         ok(stock[1] > 0, `the stock panel reserves space at the top: ${stock}`);
         defer(() => panelBox.show());

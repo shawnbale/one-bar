@@ -47,8 +47,8 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   installed on the shared classes but acting only on our own dash; removed on disable (the stock Dash's two label timers are cancelled
   then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another extension
   that patched the same methods after One Bar loses that patch when One Bar is disabled, until it is re-enabled itself.
-- The emptied stock `panelBox` is tracked as chrome without a strut (otherwise the stock panel's space stays reserved while the box is hidden); it still hides under fullscreen windows,
-  and is tracked as stock again on disable (its place in the Shell's list of chrome changes).
+- The emptied stock `panelBox` reserves no space while One Bar is on (hidden, e.g. under a fullscreen window, it would keep reserving the
+  stock panel's height); it still hides under fullscreen windows, and is tracked as stock again on disable.
 - The stock hot corners get their barrier size from us (the emptied `panelBox` would make it 0 px); Ctrl+Alt+Tab's
   "Top Bar" entry is retargeted to the bar. Both are restored on disable.
 - The colors are an inline `color` and `background-color` on the bar (and a class that makes the buttons inherit it), none in the overview;
