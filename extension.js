@@ -462,7 +462,9 @@ export default class OneBar extends Extension {
     // when it comes after disable() or a newer choice, and when it is no color (cancelled: it prints nothing).
     _pick(key, title) {
         this._picker?.force_exit();
-        const panel = key === 'panel-color', theme = panel ? this._bar.get_theme_node().get_background_color()
+        const panel = key === 'panel-color', bar = this._bar, overview = bar.has_style_pseudo_class('overview');
+        overview && bar.remove_style_pseudo_class('overview');   // (the theme's look in the overview is transparent: ask for the one outside it)
+        const theme = panel ? bar.get_theme_node().get_background_color()
             : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
         const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
             cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
@@ -478,6 +480,7 @@ export default class OneBar extends Extension {
         return this._liveThickness ?? this._settings.get_int('thickness');
     }
 
+        overview && bar.add_style_pseudo_class('overview');
     // End a drag's live thickness: store it (one dconf write per drag) and let the stored value rule again.
     _commitThickness() {
         const t = this._liveThickness;
