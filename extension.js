@@ -105,6 +105,15 @@ export default class OneBar extends Extension {
     // The undo stack: enable() makes each change as `_do(change, undo)`, so an auditor can check the
     // pair locally (the undo sits next to what it reverses). disable() pops and runs the undos in
     // reverse order and carries on past any that throw, so one failed undo cannot leave the panel off.
+// The stock menu toggles itself on Return, Space and the arrow facing away from the edge pressed on its source actor (50: a
+// key-press-event handler, 51: a KeyController), i.e. on those keys when the focused button under the bar did not take them (Activities
+// acts on the release). Only the Menu key (enable()) and a right-click open ours.
+class BarMenu extends PopupMenu.PopupMenu {
+    _onKeyPress() {
+        return Clutter.EVENT_PROPAGATE;
+    }
+}
+
     // A throw inside enable() runs the same rollback for the changes made so far. The undo is registered
     // before its change runs, so a change that throws halfway is undone too: every undo must cope with a
     // change that did not finish (or did not start).
@@ -399,7 +408,7 @@ export default class OneBar extends Extension {
 
     _buildMenu() {
         // The initial side is irrelevant; _apply() sets the real one.
-        const menu = this._menu = new PopupMenu.PopupMenu(this._bar, 0.5, St.Side.BOTTOM);
+        const menu = this._menu = new BarMenu(this._bar, 0.5, St.Side.BOTTOM);
         // An action first, above the settings; addAction closes the menu. NORMAL windows only, so desktop windows
         // (ding's) and docks are left alone; skip-taskbar and non-minimizable windows are skipped too.
         menu.addAction('Minimize all windows', () => global.workspace_manager.get_active_workspace().list_windows()
