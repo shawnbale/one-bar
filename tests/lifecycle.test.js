@@ -454,19 +454,18 @@ export const run = harness(async () => {
         eq(panelBoxTracking(), stock, 'after a plain disable');
         for (const where of ['before', 'inside', 'after']) {
             let m = 0;
-            proto._do = function (change, undo) {
-                if (++m !== step + (where === 'before' ? -1 : 1))
-                    return realDo.call(this, change, undo);
-                this._undo.push(undo);
-                throw new Error('injected');
-            };
-            if (where === 'inside') {   // untracked, then the tracking throws
-                proto._do = realDo;
+            if (where === 'inside')   // untracked, then the tracking throws
                 lm.trackChrome = () => {
                     lm.trackChrome = realTrack;
                     throw new Error('injected');
                 };
-            }
+            else
+                proto._do = function (change, undo) {
+                    if (++m !== step + (where === 'before' ? -1 : 1))
+                        return realDo.call(this, change, undo);
+                    this._undo.push(undo);
+                    throw new Error('injected');
+                };
             failedEnable(() => ((proto._do = realDo), (lm.trackChrome = realTrack)));
             await sleep(200);
             eq(panelBoxTracking(), stock, `after a throw ${where} the change`);

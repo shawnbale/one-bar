@@ -304,6 +304,11 @@ export async function pressKey(keyval) {
     await keyEvent(keyval, true, 0);
     await keyEvent(keyval, false);
 }
+// A fullscreen window on or off, and the Shell's reaction.
+export async function fullscreen(w, on, wait = 800) {
+    on ? w.make_fullscreen() : w.unmake_fullscreen();
+    await sleep(wait);
+}
 export const parkPointer = (wait = 100) => move(960, 540, wait);
 
 // ---------------------------------------------------------------- geometry helpers
