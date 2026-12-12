@@ -468,10 +468,15 @@ export const run = harness(async () => {
             await fresh({position: pos});
             await sleep(500);
             eq(workArea(), expected(pos, 48).wa, `work area, box hidden before enable, ${pos}`);
+            // Emptied while hidden, as on an unlock with a fullscreen window: the box keeps the height of what was in it.
+            const filler = new St.Widget({height: 32});
+            panelBox.add_child(filler);
+            await sleep(200);
             panelBox.hide();
-            Main.layoutManager._queueUpdateRegions();
+            await sleep(200);   // (a frame in between: emptied in the same one, the box still shrinks)
+            filler.destroy();
             await sleep(300);
-            eq(workArea(), expected(pos, 48).wa, `work area, box hidden after enable, ${pos}`);
+            eq([panelBox.height, workArea()], [32, expected(pos, 48).wa], `box height, work area, ${pos}`);
         }
     });
     await test('the stock panel reserves its space again after One Bar, also when enabled with its box hidden', async () => {
