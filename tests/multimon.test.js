@@ -3,7 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, defer, clientWindow, disable, enable, fresh, inst, setPref, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
+import {harness, test, ok, eq, defer, parkPointer, clientWindow, disable, enable, fresh, inst, setPref, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
     from './lib.js';
 
 const lm = Main.layoutManager;
@@ -235,5 +235,41 @@ export const run = harness(async () => {
         w.unmake_fullscreen();
         await sleep(800);
         ok(inst()._bar.visible, 'the bar comes back after fullscreen');
+    });
+    await test('a bar hidden under a fullscreen window on its monitor before it was allocated stays hidden through fullscreen changes on the other one', async () => {
+        await fresh({position: 'left'});
+        await disable();
+        const w = await clientWindow('fullb'), other = await clientWindow('fullc');
+        w.move_to_monitor(1);
+        w.make_fullscreen();
+        await sleep(800);
+        setPref('monitor', 'Meta-1');
+        await enable();
+        await sleep(800);
+        eq(inst()._bar.visible, false, 'hidden under it at once');
+        other.move_to_monitor(0);
+        for (const full of [true, false, true]) {
+            full ? other.make_fullscreen() : other.unmake_fullscreen();
+            await sleep(800);
+            eq(inst()._bar.visible, false, `still hidden, the other monitor ${full ? 'fullscreen' : 'not'}`);
+        }
+        w.unmake_fullscreen();
+        await sleep(800);
+        ok(inst()._bar.visible, 'back when its own monitor leaves fullscreen');
+    });
+    await test('a bar slid out by auto-hide follows its own monitor\'s fullscreen, not the neighbour it overlaps', async () => {
+        const w = await clientWindow('fulld');
+        for (const [position, monitor, full, shown] of [['right', '', 1, true], ['left', 'Meta-1', 1, false], ['left', 'Meta-1', 0, true]]) {
+            const E = await fresh({position, monitor, 'auto-hide': true});
+            await parkPointer(1200);
+            ok(E._slidOut, `${position} on '${monitor}' is slid out`);
+            w.move_to_monitor(full);
+            w.make_fullscreen();
+            await sleep(800);
+            eq(E._bar.visible, shown, `${position} on '${monitor}', monitor ${full} fullscreen`);
+            w.unmake_fullscreen();
+            await sleep(800);
+            ok(E._bar.visible, 'visible after');
+        }
     });
 });

@@ -294,12 +294,15 @@ export async function scroll(direction, wait = 300) {
     await sleep(wait);
 }
 let _kbd;
-export async function pressKey(keyval) {
+export async function keyEvent(keyval, pressed) {   // one press or one release, for keys held while others are typed
     _kbd ??= global.stage.get_context().get_backend().get_default_seat()
         .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-    _kbd.notify_keyval(now(), keyval, Clutter.KeyState.PRESSED);
-    _kbd.notify_keyval(now(), keyval, Clutter.KeyState.RELEASED);
+    _kbd.notify_keyval(now(), keyval, pressed ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
     await sleep(300);
+}
+export async function pressKey(keyval) {
+    await keyEvent(keyval, true);
+    await keyEvent(keyval, false);
 }
 export const parkPointer = (wait = 100) => move(960, 540, wait);
 

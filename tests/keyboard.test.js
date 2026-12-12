@@ -4,7 +4,7 @@ import Clutter from 'gi://Clutter';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
-import {harness, closeMenu, test, ok, eq, defer, fresh, inst, sleep, pressKey, panel, visiblePx, parkPointer, settings, dashIcons} from './lib.js';
+import {harness, closeMenu, test, ok, eq, defer, fresh, inst, sleep, pressKey, keyEvent, panel, visiblePx, parkPointer, settings, dashIcons} from './lib.js';
 
 const topBar = () => Main.ctrlAltTabManager._items.find(i => i.name === 'Top Bar');
 // What Ctrl+Alt+Tab does when "Top Bar" is chosen.
@@ -188,5 +188,23 @@ export const run = harness(async () => {
             await sleep(800);
             global.stage.set_key_focus(null);
         }
+    });
+    await test('a key typed on the bar while Return, pressed in the menu, is still held does not let its release through', async () => {
+        const E = await fresh();
+        await focusTopBar();
+        await pressKey(Clutter.KEY_Menu);
+        E._menu._getMenuItems().find(i => i.label?.text === 'Reset colors').grab_key_focus();
+        await keyEvent(Clutter.KEY_Return, true);   // the item acts, the menu closes, the focus is back on Activities
+        ok(!E._menu.isOpen && global.stage.key_focus === panel().statusArea.activities, 'menu closed, Activities focused');
+        await pressKey(Clutter.KEY_a);
+        await keyEvent(Clutter.KEY_Return, false);
+        await sleep(600);
+        ok(!Main.overview.visible, 'the held key\'s release did nothing');
+        await pressKey(Clutter.KEY_Return);   // a whole press on Activities works at once
+        await sleep(600);
+        ok(Main.overview.visible, 'the next Return on Activities opens the overview');
+        Main.overview.hide();
+        await sleep(800);
+        global.stage.set_key_focus(null);
     });
 });
