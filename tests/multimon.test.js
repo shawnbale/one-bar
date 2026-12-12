@@ -3,7 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, defer, fresh, inst, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
+import {harness, test, ok, eq, defer, clientWindow, disable, enable, fresh, inst, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
     from './lib.js';
 
 const lm = Main.layoutManager;
@@ -199,5 +199,21 @@ export const run = harness(async () => {
                 natural(true, tag);
             }
         }
+    });
+    await test('enabled on the second monitor under a fullscreen window on the primary: nothing is reserved at the primary\'s top', async () => {
+        const primary = () => (r => [r.x, r.y, r.width, r.height])(lm.getWorkAreaForMonitor(0));
+        await fresh({position: 'left', monitor: 'Meta-1'});
+        await disable();
+        const w = await clientWindow('gap');
+        w.move_to_monitor(0);
+        w.make_fullscreen();   // the Shell hides the stock panel's box, at its full height
+        await sleep(800);
+        eq(lm.monitors.map(m => m.inFullscreen), [true, false], 'fullscreen on the primary only');
+        await enable();
+        await sleep(800);
+        eq(primary(), [0, 0, W, 1080], 'work area of the primary under the fullscreen window');
+        w.unmake_fullscreen();
+        await sleep(800);
+        eq(primary(), [0, 0, W, 1080], 'work area of the primary after it');
     });
 });

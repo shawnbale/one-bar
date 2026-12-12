@@ -9,7 +9,7 @@ import Gio from 'gi://Gio';
 import Shell from 'gi://Shell';
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 
-import {harness, test, ok, eq, near, defer, UUID, ext, fresh, disable, inst, settings, setFavorites, sleep, rect,
+import {harness, test, ok, eq, near, defer, UUID, ext, expected, workArea, fresh, disable, inst, settings, setFavorites, sleep, rect,
     side, snapshot, same, uiScale, addFake, panel, span, isVertical, W, H, POSITIONS, setPrefs, move, button, centre,
     dashIcons, enable, visiblePx, clientWindow, resizeStrip, pointAt, prefs} from './lib.js';
 
@@ -454,5 +454,54 @@ export const run = harness(async () => {
         lm.emit('monitors-changed');
         await sleep(300);
         eq(rect(inst()._bar)[3], 48, 'placed once a monitor is there');
+    });
+    // The emptied panelBox keeps its old height while it is hidden (a hidden actor is not laid out), and the Shell went on
+    // reserving it: windows maximized 32 px below the top edge.
+    await test('the stock panel\'s space is not reserved, also when its box is hidden while One Bar is enabled', async () => {
+        const {panelBox} = Main.layoutManager;
+        defer(() => panelBox.show());
+        for (const pos of POSITIONS) {
+            await disable();
+            await sleep(400);
+            panelBox.hide();
+            await sleep(200);
+            await fresh({position: pos});
+            await sleep(500);
+            eq(workArea(), expected(pos, 48).wa, `work area, box hidden before enable, ${pos}`);
+            panelBox.hide();
+            Main.layoutManager._queueUpdateRegions();
+            await sleep(300);
+            eq(workArea(), expected(pos, 48).wa, `work area, box hidden after enable, ${pos}`);
+        }
+    });
+    await test('the stock panel reserves its space again after One Bar, also when enabled with its box hidden', async () => {
+        const {panelBox} = Main.layoutManager;
+        await disable();
+        await sleep(400);
+        const base = snapshot(), stock = workArea();
+        ok(stock[1] > 0, `the stock panel reserves space at the top: ${stock}`);
+        defer(() => panelBox.show());
+        for (let i = 0; i < 3; i++) {
+            panelBox.hide();
+            await fresh({position: 'left'});
+            await disable();
+            await sleep(500);
+            eq([panelBox.visible, workArea()], [true, stock], `the box is shown and reserves its space, round ${i}`);
+            same(base, `round ${i}`);
+        }
+    });
+    await test('fullscreen still hides the stock panel\'s box with One Bar on and after it', async () => {
+        const {panelBox} = Main.layoutManager;
+        await fresh({position: 'left'});
+        const w = await clientWindow('gap');
+        for (const on of [true, false]) {
+            on || await disable();
+            w.make_fullscreen();
+            await sleep(800);
+            eq(panelBox.visible, false, `hidden under a fullscreen window, One Bar ${on ? 'on' : 'off'}`);   // (notification banners follow it)
+            w.unmake_fullscreen();
+            await sleep(800);
+            eq(panelBox.visible, true, `back after it, One Bar ${on ? 'on' : 'off'}`);
+        }
     });
 });
