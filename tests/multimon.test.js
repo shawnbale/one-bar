@@ -3,7 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, defer, clientWindow, disable, enable, fresh, inst, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
+import {harness, test, ok, eq, defer, clientWindow, disable, enable, fresh, inst, setPref, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
     from './lib.js';
 
 const lm = Main.layoutManager;
@@ -215,5 +215,25 @@ export const run = harness(async () => {
         w.unmake_fullscreen();
         await sleep(800);
         eq(primary(), [0, 0, W, 1080], 'work area of the primary after it');
+    });
+    await test('enabled under a fullscreen window: the bar is shown on the other monitor, and hidden on that one until fullscreen ends', async () => {
+        await fresh({position: 'left'});
+        await disable();
+        const w = await clientWindow('full');
+        w.move_to_monitor(0);
+        w.make_fullscreen();
+        await sleep(800);
+        for (const [monitor, shown] of [['Meta-1', true], ['', false]]) {
+            setPref('monitor', monitor);
+            await enable();
+            await sleep(800);
+            eq(inst()._bar.visible, shown, `the bar, shown on '${monitor}'`);
+            await disable();
+            await sleep(300);
+        }
+        await enable();
+        w.unmake_fullscreen();
+        await sleep(800);
+        ok(inst()._bar.visible, 'the bar comes back after fullscreen');
     });
 });

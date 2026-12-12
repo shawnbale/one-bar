@@ -482,6 +482,18 @@ export const run = harness(async () => {
         await sleep(300);
         eq([lm.getWorkAreaForMonitor(0).y, lm._rightPanelBarrier?.y2, lm.hotCorners[0]._verticalBarrier.y2], [40, 40, 40], 'follows panelBox');
     });
+    await test('disabled in the frame its menu opens: the menu and its grab are gone, nothing is logged (run.sh fails on a logged error)', async () => {
+        await fresh();
+        await disable();
+        const base = snapshot();
+        for (const pos of POSITIONS) {
+            const E = await fresh({position: pos});
+            E._menu.open();
+            await disable();
+            await sleep(400);
+            same(base, pos);
+        }
+    });
     // Last: on the old code it destroys the stock left box (the Shell would need a restart).
     await test('a throw halfway through moving the panel boxes into the bar leaves the stock boxes alive in the panel', async () => {
         await fresh();

@@ -167,4 +167,26 @@ export const run = harness(async () => {
             ok(E._slidOut && visiblePx('bottom') === 1, 'hidden again after the menu closed');
         });
     }
+    await test('Return or Space on an item of the settings menu opened with the Menu key does only what the item does', async () => {
+        for (const key of [Clutter.KEY_Return, Clutter.KEY_space]) {
+            const E = await fresh();
+            await focusTopBar();
+            ok(global.stage.key_focus === panel().statusArea.activities, `Activities has the focus: ${global.stage.key_focus}`);
+            await pressKey(Clutter.KEY_Menu);
+            const item = E._menu._getMenuItems().find(i => i.label?.text === 'Reset colors');
+            settings().set_string('panel-color', '#e01b24');
+            item.grab_key_focus();
+            await pressKey(key);
+            await sleep(600);
+            eq([settings().get_string('panel-color'), E._menu.isOpen, Main.overview.visible], ['', false, false], 'item done, menu closed, no overview');
+            // The same key on Activities itself still opens the overview.
+            await focusTopBar();
+            await pressKey(key);
+            await sleep(600);
+            ok(Main.overview.visible, 'on Activities it opens the overview');
+            Main.overview.hide();
+            await sleep(800);
+            global.stage.set_key_focus(null);
+        }
+    });
 });

@@ -514,4 +514,30 @@ export const run = harness(async () => {
             eq(panelBox.visible, true, `back after it, One Bar ${on ? 'on' : 'off'}`);
         }
     });
+    await test('an app pinned from the bar shows in the overview\'s dash after One Bar, and logs no error', async () => {
+        defer(() => setFavorites());
+        const ids = setFavorites(3), dash = Main.overview.dash;
+        Main.overview.show();
+        await sleep(1000);
+        Main.overview.hide();
+        await sleep(1000);
+        await fresh({position: 'left'});
+        const extra = Shell.AppSystem.get_default().get_installed().filter(a => a.should_show())
+            .map(a => a.get_id()).sort().find(id => !ids.includes(id));
+        AppFavorites.getAppFavorites().addFavoriteAtPos(extra, 0);
+        await sleep(300);
+        let error = '';
+        try {
+            dash._redisplay();   // the Shell's deferred work does this within 20 s, the dash hidden and the new icon without a texture
+        } catch (e) {
+            error = e.message;
+        }
+        await disable();
+        Main.overview.show();
+        await sleep(1500);
+        const first = dash._box.get_children()[0];
+        eq([first.child?.app?.get_id(), first.scale_x, first.opacity, error], [extra, 1, 255, ''], 'first in the dash and shown, no error');
+        Main.overview.hide();
+        await sleep(800);
+    });
 });

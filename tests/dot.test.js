@@ -7,7 +7,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {harness, test, ok, eq, near, defer, fresh, disable, enable, ext, inst, sleep, rect, centre, isVertical, snapshot, same, setPref,
     addFake, panel, click, move, parkPointer, pressKey, closeMenu, liveHandlers, liveSources, visiblePx, sliver, clock, label, dot, boxes,
-    row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, POSITIONS, H, W}
+    row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, side, POSITIONS, H, W}
     from './lib.js';
 
 const mkSource = title => {
@@ -375,14 +375,18 @@ export const run = harness(async () => {
             eq(errors, [], what);
         }
     });
-    await test('the clock without its row (removed by another extension): a horizontal bar, and disable(), do not throw', async () => {
+    await test('the clock without its row (removed by another extension): no edge, nor disable(), throws', async () => {
+        await disable();
         const r = row(), base = snapshot();
         await fresh({position: 'bottom', 'clock-bubble': false});
         const errors = logged();
         clock().remove_child(r);
         try {
-            setPref('position', 'top');
-            await sleep(400);
+            for (const pos of ['left', 'top', 'right', 'bottom', 'left']) {
+                setPref('position', pos);
+                await sleep(400);
+                eq(inst()._side, side(pos), `the bar moved ${pos}`);
+            }
         } finally {
             await disable();
             clock().add_child(r);
