@@ -395,6 +395,26 @@ export const run = harness(async () => {
         await sleep(400);
         same(base, 'row back', ['clockPrefH']);
     });
+    await test('the clock\'s text taken out of its row (the row stays): no edge, nor disable(), throws', async () => {
+        await disable();
+        const label = clock()._clockDisplay, parent = label.get_parent(), at = parent.get_children().indexOf(label), base = snapshot();
+        await fresh({position: 'bottom', 'clock-bubble': false});
+        const errors = logged();
+        parent.remove_child(label);
+        try {
+            for (const pos of ['left', 'top', 'right', 'bottom', 'left']) {
+                setPref('position', pos);
+                await sleep(400);
+                eq(inst()._side, side(pos), `the bar moved ${pos}`);
+            }
+        } finally {
+            await disable();
+            parent.insert_child_at_index(label, at);
+        }
+        eq(errors, [], 'logged errors');
+        await sleep(400);
+        same(base, 'text back', ['clockPrefH']);
+    });
     await disable();
 
     // ---- scale factor 2 and 3, the dot showing

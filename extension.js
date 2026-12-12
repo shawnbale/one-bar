@@ -624,8 +624,10 @@ export default class OneBar extends Extension {
     // The clock's text and size: the text wrapped and shortened, the dot below it, the height. Writes no style, so it can run
     // from the unread dot's texture swap.
     _fitClock() {
-        // (Another extension may have emptied the clock: its label is then off the stage, and a vertical bar has nothing to fit.)
-        const clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text, vertical = this._vertical && !!row;
+        // (Another extension may have emptied the clock, or taken the label out of it: it is then off the stage, and a vertical bar has
+        // nothing to fit.)
+        const clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
+        const vertical = this._vertical && clock.contains(clock._clockDisplay);   // (contains(): the clock's descendant, and so not its row alone)
         // The clock's dot goes below its text in a vertical bar; the spacer that balances it in a horizontal one is hidden there
         // (and then has the dot's visibility again, as the stock binding sets it).
         const spacer = row?.get_children().find(c => c.get_constraints().some(k => k.source === clock._indicator));
