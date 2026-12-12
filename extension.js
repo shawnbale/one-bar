@@ -368,12 +368,11 @@ export default class OneBar extends Extension {
         // Stock sizing picks one of the fixed sizes (16 px icons in a 32 px bar): fill the thickness instead
         // (each button keeps its own small padding), and shrink only when the icons would overflow the dash's length.
         inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
-            if (ext._dash !== this || this._maxWidth < 0)
-                return orig.call(this);
             const items = [...this._box.get_children(), this._showAppsIcon]
                 .filter(a => a.child?._delegate?.icon && !a.animatingOut);
             // Each button's padding around its icon, per axis, measured on an icon that has its texture (a new icon in a
-            // dash hidden under a fullscreen window has none yet; without any, keep the current size).
+            // dash hidden under a fullscreen window has none yet; without any, keep the current size). The stock method throws
+            // on a first icon without one (the overview's dash, hidden by us), which would stop its _redisplay() before the new icons show.
             const probe = items.find(a => a.child._delegate.icon.icon);
             if (!probe)
                 return;
@@ -388,6 +387,8 @@ export default class OneBar extends Extension {
             this.emit('icon-size-changed');
             items.forEach(a => a.child._delegate.icon.setIconSize(size));
             ext._sizeSeparator();
+            if (ext._dash !== this || this._maxWidth < 0)
+                return probe === items[0] ? orig.call(this) : undefined;
         });
         inject.overrideMethod(DashItemContainer.prototype, 'showLabel', orig => function (...args) {
             orig.apply(this, args);
