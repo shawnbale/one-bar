@@ -543,6 +543,8 @@ export default class OneBar extends Extension {
 
     // The stock separator is a vertical rule as tall as an icon; in a vertical bar it must be a thin horizontal one.
     _sizeSeparator() {
+        // (trackChrome() found the bar's monitor from its old allocation, so it takes the new one's fullscreen state here.)
+        bar.visible = !(global.window_group.visible && monitor.inFullscreen);
         this._dash._separator?.set_height(this._edgeDir[0] ? 1 : this._dash.iconSize);
     }
 
