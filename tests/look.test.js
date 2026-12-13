@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, settings, inst, setPref, interfaceSettings, look, addIndicator, addIndicators,
-    timeInk, showClockText, disable, enable} from './lib.js';
+    timeInk, showClockText, clearOfTick, disable, enable} from './lib.js';
 
 // The stock text is written back by One Bar (the faked WallClock is not bound to the label): `step` makes it do that, and `stage`
 // puts the stripped text up again. A real minute tick writes the real clock's text over it, so a miss is staged and tried again
@@ -72,6 +72,7 @@ export const run = harness(async () => {
         const dm = Main.panel.statusArea.dateMenu, label = dm._clockDisplay, real = dm._clock;
         defer(() => ((dm._clock = real), (label.text = real.clock)));
         await fresh({position: 'bottom'});
+        await clearOfTick(5);
         label.text = 'CUSTOM';
         settings().set_int('thickness', 56);   // an unrelated _apply()
         await sleep(400);

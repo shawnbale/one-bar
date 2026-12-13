@@ -243,6 +243,11 @@ export async function showClockText(label, fake, want) {
     } while (label.text !== want && ++n < 3);
     eq(label.text, want, 'the faked clock text is shown without the pad');
 }
+// For a test that puts its own text in the clock: waits for the next minute if the stock tick would overwrite it within `seconds`.
+export async function clearOfTick(seconds) {
+    const left = 60 - GLib.DateTime.new_now_local().get_seconds();
+    left < seconds && await sleep((left + 1) * 1000);
+}
 // Live settings object of the running extension.
 export const settings = () => inst()._settings;
 
@@ -391,12 +396,13 @@ export const boxes = () => [Main.panel._leftBox, Main.panel._centerBox, Main.pan
 export const row = () => clock().get_first_child(), gap = () => row().get_theme_node().get_length('spacing');
 export const pad = () => row().get_children().find(c => c.get_constraints().some(k => k.source === dot()));
 export const lines = () => label().clutter_text.get_layout().get_line_count();
-export const plain = () => ({width: rect(label())[2], height: rect(label())[3], lines: lines()});
 // Until a relayout runs, an actor's size reads as its preferred size, which for the clock includes its 10 px margin: wait for it.
 export async function relaidOut(a) {
     for (let i = 0; i < 50 && !a.has_allocation(); i++)
         await sleep(20);
 }
+// (Relaid out first: the minute may have changed just now.)
+export const plain = async () => (await relaidOut(label()), {width: rect(label())[2], height: rect(label())[3], lines: lines()});
 // Everything whose place along the bar must not depend on the dot.
 export const layout = () => [...boxes(), inst()._dash, clock()].map(a => rect(a).map(Math.round));
 // The panel's boxes take only their natural size along the bar.

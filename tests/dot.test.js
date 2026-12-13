@@ -47,7 +47,7 @@ export const run = harness(async () => {
     for (const pos of POSITIONS) {
         await fresh({position: pos, 'clock-bubble': false});
         clean[pos] = layout();
-        before[pos] = plain();
+        before[pos] = await plain();
     }
 
     // ---- 0. the dot's very first showing in a vertical bar (never styled before: this must be the first dot of the shell)
