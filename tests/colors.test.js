@@ -337,4 +337,22 @@ export const run = harness(async () => {
             eq(prefs().get_string('panel-color'), '', 'nothing written');
         }
     });
+    await test('opened in the overview with no color chosen, the picker starts from the bar\'s color outside it', async () => {
+        await fresh();
+        const start = title => {   // the color _pick() hands the picker
+            const real = Gio.Subprocess.new, calls = [];
+            Gio.Subprocess.new = (argv, flags) => (calls.push(argv), real.call(Gio.Subprocess, ['true'], flags));
+            try {
+                item(title).activate(null);
+            } finally {
+                Gio.Subprocess.new = real;
+            }
+            return calls[0].at(-1);
+        };
+        const titles = ['Panel color', 'Font/system icons color'], outside = titles.map(start);
+        await overview(true);
+        const inside = titles.map(start);
+        await overview(false);
+        eq(inside, outside, 'the same start colors');
+    });
 });

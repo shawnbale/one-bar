@@ -7,7 +7,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {harness, test, ok, eq, near, defer, fresh, disable, enable, ext, inst, sleep, rect, centre, isVertical, snapshot, same, setPref,
     addFake, panel, click, move, parkPointer, pressKey, closeMenu, liveHandlers, liveSources, visiblePx, sliver, clock, label, dot, boxes,
-    row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, POSITIONS, H, W}
+    row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, side, POSITIONS, H, W}
     from './lib.js';
 
 const mkSource = title => {
@@ -47,7 +47,7 @@ export const run = harness(async () => {
     for (const pos of POSITIONS) {
         await fresh({position: pos, 'clock-bubble': false});
         clean[pos] = layout();
-        before[pos] = plain();
+        before[pos] = await plain();
     }
 
     // ---- 0. the dot's very first showing in a vertical bar (never styled before: this must be the first dot of the shell)
@@ -375,14 +375,18 @@ export const run = harness(async () => {
             eq(errors, [], what);
         }
     });
-    await test('the clock without its row (removed by another extension): a horizontal bar, and disable(), do not throw', async () => {
+    await test('the clock without its row (removed by another extension): no edge, nor disable(), throws', async () => {
+        await disable();
         const r = row(), base = snapshot();
         await fresh({position: 'bottom', 'clock-bubble': false});
         const errors = logged();
         clock().remove_child(r);
         try {
-            setPref('position', 'top');
-            await sleep(400);
+            for (const pos of ['left', 'top', 'right', 'bottom', 'left']) {
+                setPref('position', pos);
+                await sleep(400);
+                eq(inst()._side, side(pos), `the bar moved ${pos}`);
+            }
         } finally {
             await disable();
             clock().add_child(r);
@@ -390,6 +394,26 @@ export const run = harness(async () => {
         eq(errors, [], 'logged errors');
         await sleep(400);
         same(base, 'row back', ['clockPrefH']);
+    });
+    await test('the clock\'s text taken out of its row (the row stays): no edge, nor disable(), throws', async () => {
+        await disable();
+        const label = clock()._clockDisplay, parent = label.get_parent(), at = parent.get_children().indexOf(label), base = snapshot();
+        await fresh({position: 'bottom', 'clock-bubble': false});
+        const errors = logged();
+        parent.remove_child(label);
+        try {
+            for (const pos of ['left', 'top', 'right', 'bottom', 'left']) {
+                setPref('position', pos);
+                await sleep(400);
+                eq(inst()._side, side(pos), `the bar moved ${pos}`);
+            }
+        } finally {
+            await disable();
+            parent.insert_child_at_index(label, at);
+        }
+        eq(errors, [], 'logged errors');
+        await sleep(400);
+        same(base, 'text back', ['clockPrefH']);
     });
     await disable();
 

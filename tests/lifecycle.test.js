@@ -12,7 +12,7 @@ import {harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, d
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources,
     liveHandlers, liveSources, panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets} from './lib.js';
 
-const watched = () => [panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
+const watched = () => [Main.layoutManager.panelBox, panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
     global.stage, panel().statusArea.dateMenu, panel().statusArea.dateMenu.menu, panel().statusArea.quickSettings,
     panel().statusArea.quickSettings.menu, panel().statusArea.activities];
 
@@ -426,6 +426,72 @@ export const run = harness(async () => {
         await enable();
         await disable();
         eq(stray.length, 0, 'nothing outside the box was reordered');
+    });
+    // Main.layoutManager's record of the stock panel's box: exactly one, with the stock flags (it moves to the end of the list).
+    const panelBoxTracking = () => Main.layoutManager._trackedActors.filter(d => d.actor === Main.layoutManager.panelBox)
+        .map(({actor, ...flags}) => flags);
+    await test('panelBox is tracked exactly as stock after disable(), also after a throw before, inside or after its change', async () => {
+        const lm = Main.layoutManager;
+        lm._interfaceSettings.set_boolean('enable-hot-corners', true);
+        defer(() => lm._interfaceSettings.reset('enable-hot-corners'));
+        await fresh();
+        await disable();
+        await sleep(300);
+        const stock = panelBoxTracking(), base = snapshot(), proto = Object.getPrototypeOf(ext().stateObj), realDo = proto._do, realTrack = lm.trackChrome;
+        eq(stock.map(f => [f.affectsStruts, f.trackFullscreen]), [[true, true]], 'one record, stock flags');
+        defer(() => ((proto._do = realDo), (lm.trackChrome = realTrack), lm.panelBox.set_height(-1)));
+        // Which _do (in order) is the panelBox's: the one whose code names `track`.
+        let step = 0, n = 0;
+        proto._do = function (change, undo) {
+            String(change).includes('track(') && (step = n + 1);
+            n++;
+            return realDo.call(this, change, undo);
+        };
+        ext().stateObj.enable();
+        proto._do = realDo;
+        eq(panelBoxTracking().map(f => f.affectsStruts), [false], 'on: no strut');
+        ext().stateObj.disable();
+        eq(panelBoxTracking(), stock, 'after a plain disable');
+        for (const where of ['before', 'inside', 'after']) {
+            let m = 0;
+            if (where === 'inside')   // untracked, then the tracking throws
+                lm.trackChrome = () => {
+                    lm.trackChrome = realTrack;
+                    throw new Error('injected');
+                };
+            else
+                proto._do = function (change, undo) {
+                    if (++m !== step + (where === 'before' ? -1 : 1))
+                        return realDo.call(this, change, undo);
+                    this._undo.push(undo);
+                    throw new Error('injected');
+                };
+            failedEnable(() => ((proto._do = realDo), (lm.trackChrome = realTrack)));
+            await sleep(200);
+            eq(panelBoxTracking(), stock, `after a throw ${where} the change`);
+            same(base, `after a throw ${where} the change`);
+        }
+        for (let i = 0; i < 5; i++) {
+            await fresh({position: POSITIONS[i % 4]});
+            await disable();
+        }
+        eq(panelBoxTracking(), stock, 'after five cycles');
+        // The stock handlers still follow panelBox: a taller box moves the strut, the corners' barriers and the right panel barrier.
+        lm.panelBox.set_height(40);
+        await sleep(300);
+        eq([lm.getWorkAreaForMonitor(0).y, lm._rightPanelBarrier?.y2, lm.hotCorners[0]._verticalBarrier.y2], [40, 40, 40], 'follows panelBox');
+    });
+    await test('disabled in the frame its menu opens: the menu and its grab are gone, nothing is logged (run.sh fails on a logged error)', async () => {
+        await fresh();
+        await disable();
+        const base = snapshot();
+        for (const pos of POSITIONS) {
+            const E = await fresh({position: pos});
+            E._menu.open();
+            await disable();
+            await sleep(400);
+            same(base, pos);
+        }
     });
     // Last: on the old code it destroys the stock left box (the Shell would need a restart).
     await test('a throw halfway through moving the panel boxes into the bar leaves the stock boxes alive in the panel', async () => {

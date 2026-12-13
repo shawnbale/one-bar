@@ -3,7 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, defer, fresh, inst, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
+import {harness, test, ok, eq, defer, parkPointer, clientWindow, fullscreen, disable, enable, fresh, inst, setPref, sleep, move, rclick, rect, pickAt, sliver, barBackground, label, dot, natural, notify, POSITIONS, W}
     from './lib.js';
 
 const lm = Main.layoutManager;
@@ -198,6 +198,69 @@ export const run = harness(async () => {
                 ok(q[1] + q[3] <= m.y + m.height + 0.5, `${tag}: quick settings on the monitor`);
                 natural(true, tag);
             }
+        }
+    });
+    await test('enabled on the second monitor under a fullscreen window on the primary: nothing is reserved at the primary\'s top', async () => {
+        const primary = () => (r => [r.x, r.y, r.width, r.height])(lm.getWorkAreaForMonitor(0));
+        await fresh({position: 'left', monitor: 'Meta-1'});
+        await disable();
+        const w = await clientWindow('gap');
+        w.move_to_monitor(0);
+        await fullscreen(w, true);   // the Shell hides the stock panel's box, at its full height
+        eq(lm.monitors.map(m => m.inFullscreen), [true, false], 'fullscreen on the primary only');
+        await enable();
+        await sleep(800);
+        eq(primary(), [0, 0, W, 1080], 'work area of the primary under the fullscreen window');
+        await fullscreen(w, false);
+        eq(primary(), [0, 0, W, 1080], 'work area of the primary after it');
+    });
+    await test('enabled under a fullscreen window: the bar is shown on the other monitor, and hidden on that one until fullscreen ends', async () => {
+        await fresh({position: 'left'});
+        await disable();
+        const w = await clientWindow('full');
+        w.move_to_monitor(0);
+        await fullscreen(w, true);
+        for (const [monitor, shown] of [['Meta-1', true], ['', false]]) {
+            setPref('monitor', monitor);
+            await enable();
+            await sleep(800);
+            eq(inst()._bar.visible, shown, `the bar, shown on '${monitor}'`);
+            await disable();
+            await sleep(300);
+        }
+        await enable();
+        await fullscreen(w, false);
+        ok(inst()._bar.visible, 'the bar comes back after fullscreen');
+    });
+    await test('a bar hidden under a fullscreen window on its monitor before it was allocated stays hidden through fullscreen changes on the other one', async () => {
+        await fresh({position: 'left'});
+        await disable();
+        const w = await clientWindow('fullb'), other = await clientWindow('fullc');
+        w.move_to_monitor(1);
+        await fullscreen(w, true);
+        setPref('monitor', 'Meta-1');
+        await enable();
+        await sleep(800);
+        eq(inst()._bar.visible, false, 'hidden under it at once');
+        other.move_to_monitor(0);
+        for (const full of [true, false, true]) {
+            await fullscreen(other, full);
+            eq(inst()._bar.visible, false, `still hidden, the other monitor ${full ? 'fullscreen' : 'not'}`);
+        }
+        await fullscreen(w, false);
+        ok(inst()._bar.visible, 'back when its own monitor leaves fullscreen');
+    });
+    await test('a bar slid out by auto-hide follows its own monitor\'s fullscreen, not the neighbour it overlaps', async () => {
+        const w = await clientWindow('fulld');
+        for (const [position, monitor, full, shown] of [['right', '', 1, true], ['left', 'Meta-1', 1, false], ['left', 'Meta-1', 0, true]]) {
+            const E = await fresh({position, monitor, 'auto-hide': true});
+            await parkPointer(1200);
+            ok(E._slidOut, `${position} on '${monitor}' is slid out`);
+            w.move_to_monitor(full);
+            await fullscreen(w, true);
+            eq(E._bar.visible, shown, `${position} on '${monitor}', monitor ${full} fullscreen`);
+            await fullscreen(w, false);
+            ok(E._bar.visible, 'visible after');
         }
     });
 });

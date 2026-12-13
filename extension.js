@@ -12,7 +12,7 @@
 // Auto-hide keeps the bar shown while: the pointer is on it, a privacy indicator is visible (it must
 // never be hidden), a panel menu is open or key focus is inside the bar, Main.modalCount > 0, the
 // overflow tray is open, or a thickness drag is running. Otherwise it slides out after 600 ms.
-// The whole bar still hides under fullscreen windows (trackFullscreen), like the stock panel.
+// The whole bar still hides under a fullscreen window on its own monitor (_hideUnderFullscreen), like the stock panel.
 // The bar sits on the chosen monitor (primary by default): a hidden bar is clipped to its 1 px sliver so it
 // never spills onto a neighbour.
 // A thickness drag (bar edge or Icon size slider) moves the bar live and writes dconf once, at its end
@@ -47,6 +47,7 @@
 //     (translation_x: Yaru's charging battery glyph is drawn off-centre) / ._camera / ._volumeInput / ._location /
 //     ._remoteAccess (privacy indicators that block auto-hide; only these are watched);
 //   <indicator>.menu._boxPointer and Main.panel.menuManager.activeMenu (popup arrow side, open menus);
+//   Main.layoutManager.panelBox (tracked again without a strut, and as stock on disable: it ends up last in _trackedActors);
 //   Main.layoutManager.hotCorners (barrier size, which the stock code takes from the emptied panelBox);
 //   Main.overview.dash (we only hide it, again after any extension state change since Ubuntu Dock's disable()
 //     shows it; left alone when it is Ubuntu Dock's own dash, i.e. not a stock Dash) and its showAppsButton (our
@@ -59,14 +60,19 @@
 //     colored like the workspace dots) and _delegate.icon (BaseIcon: .icon, .setIconSize);
 //   the stock Dash registering itself as a focus group (we remove it, so Tab moves through the whole bar);
 //   DashIcon._menu / ._popupMenuSide and Dash._dragPlaceholder / ._separator, with the methods patched
-//     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize,
-//     DashItemContainer.showLabel), all acting on our dash only. DashIcon inherits popupMenu from AppIcon:
+//     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize, DashItemContainer.showLabel); they
+//     act stock on any dash but ours, except that _adjustIconSize skips a foreign dash whose first icon has no texture yet (the
+//     stock method would throw). DashIcon inherits popupMenu from AppIcon:
 //     disable() deletes the own copy inject.clear() leaves. inject.clear() restores the methods saved at enable(), so
 //     another extension that patched the same methods after us loses that patch until it re-enables;
 //   Slider._unsnappedValue (the Icon size slider: cleared when the thickness changes, so the next step starts from it);
 //   the theme's style classes .panel-button, .clock, .system-status-icon, .privacy-indicator, .screen-recording-indicator and
 //     .screen-sharing-indicator (stylesheet.css: the font color);
-//   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive').
+//   PopupMenu._getMenuItems() (unbinding switches: 'state' and, bound by GSettings too, 'sensitive');
+//   PopupMenu._onKeyPress() (overridden in our menu's subclass: keys toggle it only with the bar itself focused);
+//   Main.layoutManager.monitors' inFullscreen, global.window_group.visible and global.display's 'in-fullscreen-changed' (the bar
+//     hides itself under fullscreen: trackFullscreen would look its monitor up from its position, wrong for a new or slid-out bar);
+//   our menu's boxpointer (get_allocation_box() before it is destroyed, as a menu opened in the same frame is still queued for relayout).
 // Next-port risk, not an internal: the key-press-event / captured-event connections on the bar and the stage. 51's Shell no
 // longer uses them itself, so they are the likeliest GNOME 52 break; they still work on 50 and 51.
 import Clutter from 'gi://Clutter';
@@ -87,7 +93,7 @@ import {ClockBubble, OverflowTray, reparent} from './widgets.js';
 
 // edge name -> (dx, dy), the unit vector from the screen centre toward that edge.
 const EDGES = {top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0]};
-const {MOTION, BUTTON_PRESS, BUTTON_RELEASE} = Clutter.EventType;
+const {MOTION, BUTTON_PRESS, BUTTON_RELEASE, KEY_PRESS, KEY_RELEASE} = Clutter.EventType;
 const HIDE_DELAY_MS = 600;  // pointer must have left the bar this long before auto-hide slides it out
 const PANEL_EM = 2.2;   // the theme's panel height in em (Yaru: #panel {height: 2.2em})
 const MIN_PX = 32, MAX_PX = 128;   // bar thickness range in logical px (the schema's range)
@@ -99,6 +105,15 @@ const cssColor = s => {
 };
 const COLORS = {'panel-color': 'Panel color', 'text-color': 'Font/system icons color'};   // setting -> menu text and picker title
 const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
+
+// The stock menu toggles itself on Return, Space and the arrow facing away from the edge pressed on its source actor (50: a
+// key-press-event handler, 51: a KeyController). It should do so only with the bar itself focused: a focused button under it that
+// did not take the key (Activities acts on the release) lets it bubble up to the bar.
+class BarMenu extends PopupMenu.PopupMenu {
+    _onKeyPress(...args) {
+        return global.stage.key_focus === this.sourceActor ? super._onKeyPress(...args) : Clutter.EVENT_PROPAGATE;
+    }
+}
 
 export default class OneBar extends Extension {
     // The undo stack: enable() makes each change as `_do(change, undo)`, so an auditor can check the
@@ -120,7 +135,7 @@ export default class OneBar extends Extension {
         this._undo = [];
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
         this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
-            this._liveThickness = this._monitor = this._picker = null;
+            this._liveThickness = this._monitor = this._picker = this._menuKey = null;
         this._edgeDir = [0, 0], this._thicknessPx = 0, this._vertical = false, this._clockWrites = this._clockSince = 0;   // no edge until _apply() finds a monitor
         try {
             const panel = Main.panel, ctx = St.ThemeContext.get_for_stage(global.stage);
@@ -144,10 +159,16 @@ export default class OneBar extends Extension {
             // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would never leave it.
             this._do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
                 () => global.focus_manager.remove_group(this._bar));
-            this._do(() => Main.layoutManager.panelBox.remove_child(panel), () => {
-                reparent(panel, Main.layoutManager.panelBox, 0);   // (also when the removal never ran)
+            // The emptied panelBox must reserve nothing: while it is hidden (fullscreen) it keeps its old height, and the stock
+            // code goes on making a strut of it. It still follows fullscreen (the notification banners follow its visibility).
+            // (Untracking an untracked actor does nothing, so the undo also works when the change never ran or stopped halfway.)
+            const {layoutManager: lm} = Main, {panelBox} = lm, track = struts => (lm.untrackChrome(panelBox),
+                lm.trackChrome(panelBox, {affectsStruts: struts, trackFullscreen: true}));
+            this._do(() => track(false), () => track(true));
+            this._do(() => panelBox.remove_child(panel), () => {
+                reparent(panel, panelBox, 0);   // (also when the removal never ran)
                 // After a failed enable() panelBox is not reallocated (same frame), so the stock code would not resize the corners.
-                Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(Main.layoutManager.panelBox.height));
+                lm.hotCorners.forEach(c => c?.setBarrierSize(panelBox.height));
             });
             // Activities (in the left box), then Show Apps (taken out of the dash; it dies with the bar), then the icons.
             // Each panel box sits in a wrapper of ours that never expands: the stock boxes' expand flags are computed from their
@@ -190,6 +211,9 @@ export default class OneBar extends Extension {
                 // Only switch items are bound: 'state', and by bind() also 'sensitive' (the key's writability).
                 // Unbind both, so the destroyed menu isn't written to.
                 this._menu?._getMenuItems().forEach(i => i.state !== undefined && ['state', 'sensitive'].forEach(p => Gio.Settings.unbind(i, p)));
+                // A menu opened in this frame has queued a relayout and never been allocated: destroyed so, the Shell would go on to
+                // measure the dead BoxPointer (a stock menu destroyed in the frame it opens has the same problem). Allocating it first settles that.
+                this._menu?.actor.get_allocation_box();
                 this._menu?.destroy();
             });
             // A click on Show Apps opens the app grid (from the window picker too, through the overview's own Show Apps
@@ -198,12 +222,15 @@ export default class OneBar extends Extension {
                 : Main.overview.visible ? (Main.overview.dash.showAppsButton.checked = true) : Main.overview.showApps());
             this._on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
             this._on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
+            // (The window group is hidden by the overview and the lock screen.)
+            this._on(global.display, 'in-fullscreen-changed', () => this._hideUnderFullscreen());
+            this._on(global.window_group, 'notify::visible', () => this._hideUnderFullscreen());
             // A drag's cover has the old stage size; an open menu would stay on the old monitor.
             this._on(Main.layoutManager, 'monitors-changed',
                 () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
             // (_apply() resizes them too.)
-            this._on(Main.layoutManager.panelBox, 'notify::allocation', () => this._sizeCorners());
+            this._on(panelBox, 'notify::allocation', () => this._sizeCorners());
             this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
             this._on(ctx, 'changed', () => this._apply());
@@ -240,9 +267,18 @@ export default class OneBar extends Extension {
             });
             // The Menu key opens the settings menu from the focused bar; St stops it at the focused widget, so it is caught
             // on its way down. An app icon keeps its own app menu.
-            this._on(this._bar, 'captured-event', (_bar, e) => e.type() === Clutter.EventType.KEY_PRESS &&
+            this._on(this._bar, 'captured-event', (_bar, e) => e.type() === KEY_PRESS &&
                 e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
                 ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
+            // A key that acted in the menu (_buildMenu() records it; Return or Space on an item closes it) gets its repeated presses
+            // and its release here once the focus is back on the bar (Activities would toggle the overview, a button would click
+            // again): they are dropped. Only a new press of that key (not a repeat) has its own release.
+            this._on(this._bar, 'captured-event', (_bar, e) => {
+                const type = e.type(), key = (type === KEY_PRESS || type === KEY_RELEASE) && e.get_key_symbol() === this._menuKey;
+                const repeat = key && type === KEY_PRESS && e.get_flags() & Clutter.EventFlags.FLAG_REPEATED;
+                key && !repeat && (this._menuKey = null);
+                return repeat || key && type === KEY_RELEASE ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+            });
             this._on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
             // A grab (modal dialog, menu) opened mid edge-drag takes the release: end the drag then.
             this._on(global.stage, 'notify::key-focus', () => (Main.modalCount > 0 && this._dragCover && this._endDrag(), this._scheduleAutoHide()));
@@ -350,13 +386,14 @@ export default class OneBar extends Extension {
         // Stock sizing picks one of the fixed sizes (16 px icons in a 32 px bar): fill the thickness instead
         // (each button keeps its own small padding), and shrink only when the icons would overflow the dash's length.
         inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
-            if (ext._dash !== this || this._maxWidth < 0)
-                return orig.call(this);
             const items = [...this._box.get_children(), this._showAppsIcon]
                 .filter(a => a.child?._delegate?.icon && !a.animatingOut);
             // Each button's padding around its icon, per axis, measured on an icon that has its texture (a new icon in a
-            // dash hidden under a fullscreen window has none yet; without any, keep the current size).
+            // dash hidden under a fullscreen window has none yet; without any, keep the current size). The stock method throws
+            // on a first icon without one (the overview's dash, hidden by us), which would stop its _redisplay() before the new icons show.
             const probe = items.find(a => a.child._delegate.icon.icon);
+            if (ext._dash !== this || this._maxWidth < 0)
+                return probe === items[0] ? orig.call(this) : undefined;
             if (!probe)
                 return;
             const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
@@ -380,7 +417,7 @@ export default class OneBar extends Extension {
 
     _buildMenu() {
         // The initial side is irrelevant; _apply() sets the real one.
-        const menu = this._menu = new PopupMenu.PopupMenu(this._bar, 0.5, St.Side.BOTTOM);
+        const menu = this._menu = new BarMenu(this._bar, 0.5, St.Side.BOTTOM);
         // An action first, above the settings; addAction closes the menu. NORMAL windows only, so desktop windows
         // (ding's) and docks are left alone; skip-taskbar and non-minimizable windows are skipped too.
         menu.addAction('Minimize all windows', () => global.workspace_manager.get_active_workspace().list_windows()
@@ -437,14 +474,18 @@ export default class OneBar extends Extension {
         // The menu actor must be on the stage (uiGroup) to render, but stays hidden until opened.
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
+        menu.actor.connect('captured-event', (_actor, e) => (e.type() === KEY_PRESS && (this._menuKey = e.get_key_symbol()), Clutter.EVENT_PROPAGATE));
     }
 
     // GTK's color dialog in a helper process, starting from the chosen color, else the theme's. One at a time. Its result is dropped
     // when it comes after disable() or a newer choice, and when it is no color (cancelled: it prints nothing).
     _pick(key, title) {
         this._picker?.force_exit();
-        const panel = key === 'panel-color', theme = panel ? this._bar.get_theme_node().get_background_color()
+        const panel = key === 'panel-color', bar = this._bar, inOverview = bar.has_style_pseudo_class('overview');
+        inOverview && bar.remove_style_pseudo_class('overview');   // (the theme's look in the overview is transparent: ask for the one outside it)
+        const theme = panel ? bar.get_theme_node().get_background_color()
             : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
+        inOverview && bar.add_style_pseudo_class('overview');
         const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
             cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
         picker.communicate_utf8_async(null, null, (_picker, res) => {
@@ -505,8 +546,8 @@ export default class OneBar extends Extension {
         bar.set_size(w, h);
         // Reserve screen space (struts) only while auto-hide is off.
         Main.layoutManager.untrackChrome(bar);
-        Main.layoutManager.trackChrome(bar,
-            {affectsStruts: !settings.get_boolean('auto-hide'), trackFullscreen: true});
+        Main.layoutManager.trackChrome(bar, {affectsStruts: !settings.get_boolean('auto-hide')});
+        this._hideUnderFullscreen();
         this._slide(sideChanged);   // a position change jumps instead of sliding across the screen
         this._setOrientation(vertical);
         this._setPopupSides(side);
@@ -527,6 +568,12 @@ export default class OneBar extends Extension {
                 this[prop] ? (this[prop] = this[prop].destroy()) : (this[prop] = new Widget()).build(side);
             this[prop]?.setSide(side);
         }
+    }
+
+    // Hidden under a fullscreen window on the bar's own monitor, as the stock panel is (not for the overview or the lock screen,
+    // which hide the window group). Not by trackChrome(), which looks the monitor up from where the bar lies.
+    _hideUnderFullscreen() {
+        this._bar.visible = !(global.window_group.visible && this._monitor?.inFullscreen);
     }
 
     // The stock hot corners size their barriers from panelBox, which is empty: use the bar thickness.
@@ -577,7 +624,9 @@ export default class OneBar extends Extension {
     // The clock's text and size: the text wrapped and shortened, the dot below it, the height. Writes no style, so it can run
     // from the unread dot's texture swap.
     _fitClock() {
-        const vertical = this._vertical, clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
+        const clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
+        // (Another extension may have taken the text out of the clock: it is then off the stage, and a vertical bar has nothing to fit.)
+        const vertical = this._vertical && clock.contains(clock._clockDisplay);
         // The clock's dot goes below its text in a vertical bar; the spacer that balances it in a horizontal one is hidden there
         // (and then has the dot's visibility again, as the stock binding sets it).
         const spacer = row?.get_children().find(c => c.get_constraints().some(k => k.source === clock._indicator));

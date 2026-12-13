@@ -1,9 +1,10 @@
-# One Bar
+# one-bar
 
 A GNOME Shell 50 and 51 extension that merges the top panel and the dock into one bar on any screen edge
 (top, bottom, left or right; left by default): `[Activities][Show Apps][app icons ...] ... [clock][tray arrow][quick settings, ending in the power glyph]`.
 Optional auto-hide, an overflow tray for third-party indicators, and a clock bubble (hover the clock for 1.5 s).
 Tab moves focus through the whole bar, the Menu key opens its settings menu, Escape returns focus to the window; the top-left hot corner keeps working.
+Return, Space and the arrow pointing away from the edge also open the settings menu, but only with the bar itself focused, not from a button in it.
 - **Resize**: drag the bar's inner edge, or use the "Icon size" slider (the same setting, 32..128 px). Either way the bar
   follows live and the setting is written to dconf once, when the drag ends (the slider's arrow keys and scroll steps write once per step). App icons, the panel's own icons, the clock
   and the Activities dots all scale with the thickness (the accessibility text-scaling-factor is not followed).
@@ -22,13 +23,13 @@ Tab moves focus through the whole bar, the Menu key opens its settings menu, Esc
   the theme's red and orange with a light text (`#fafafb`), whatever the theme's shades are. The theme's white highlight of a hovered or
   focused button is not adapted: it hardly shows on a light panel color, nor do the orange privacy
   indicators on an orange one. In the overview the bar has the
-  theme's look; "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again.
+  theme's look (the color picker still starts from the theme's color outside it); "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again.
 
 ## Install
 1. Clone, symlink or copy this directory to `~/.local/share/gnome-shell/extensions/one-bar@user.local`, e.g.
    `git clone https://github.com/shawnbale/one-bar ~/.local/share/gnome-shell/extensions/one-bar@user.local`.
 2. `glib-compile-schemas schemas/` inside it, again after every update (the compiled file is not in git; with one that lacks a new setting
-   One Bar does not start, and the stock panel stays).
+   one-bar does not start, and the stock panel stays).
 3. Log out and in again on Wayland (new extensions are found at login), then `gnome-extensions enable one-bar@user.local`.
 
 Disable Ubuntu Dock / Dash-to-Dock while using it (a second dock). Package: `gnome-extensions pack --extra-source=widgets.js --extra-source=color-picker.js -f .` (a plain `pack` omits both), then
@@ -43,10 +44,13 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   pin, unpin or reorder icons, and the stock app grid then rewrites `org.gnome.shell app-picker-layout`.
 - Private Shell internals, listed in the headers of `extension.js` and `widgets.js` (hence `shell-version: ["50", "51"]`; one codebase, no version checks: it feature-detects).
 - `InjectionManager` patches of `DashIcon.popupMenu`, `Dash.handleDragOver` (vertical reordering), `Dash._adjustIconSize`
-  (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`:
-  installed on the shared classes but acting only on our own dash; removed on disable (the stock Dash's two label timers are cancelled
-  then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another extension
-  that patched the same methods after One Bar loses that patch when One Bar is disabled, until it is re-enabled itself.
+  (icons fill the thickness instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`: installed on the shared
+  classes, but any `Dash` but ours gets the stock behaviour (except that `_adjustIconSize` skips one whose first icon has no
+  texture yet, on which the stock method would throw). They are removed on disable (the stock Dash's two label timers are
+  cancelled then too, and a drag in progress is ended). `InjectionManager` restores the methods as they were at enable: another
+  extension that patched the same methods after one-bar loses that patch when one-bar is disabled, until it is re-enabled itself.
+- The emptied stock `panelBox` reserves no space while one-bar is on (hidden, e.g. under a fullscreen window, it would keep reserving the
+  stock panel's height); it still hides under a fullscreen window, and is tracked as stock again on disable.
 - The stock hot corners get their barrier size from us (the emptied `panelBox` would make it 0 px); Ctrl+Alt+Tab's
   "Top Bar" entry is retargeted to the bar. Both are restored on disable.
 - The colors are an inline `color` and `background-color` on the bar (and a class that makes the buttons inherit it), none in the overview;
@@ -66,13 +70,13 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
 - An edge drag puts a transparent actor over the stage, below the modal dialogs, until the button is released (a client
   window under the pointer would otherwise take the events), or until a dialog or menu takes the grab mid-drag (the drag
   then ends and keeps its value; the dialog stays clickable); it also makes a lost release harmless. The resize cursor is set on the bar only, never on the whole stage.
-- Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under fullscreen windows, as the stock panel does.
+- Privacy indicators never auto-hide and never go into the overflow tray. The whole bar hides under a fullscreen window on its own monitor, as the stock panel does: also when it is enabled or moved onto that monitor, and when it is slid out by auto-hide (it follows its own monitor, not the neighbour it overlaps).
 - `disable()` undoes every change in reverse order (see `_do` in `extension.js`); a failing undo is logged
   and the rest still run, and a throw during `enable()` rolls back the same way. Each undo is registered before its
   change runs, so a change that throws halfway is undone too.
 
 ## Files and tests
-- `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `color-picker.js`: the picker helper. `schemas/`: the eight settings. `SPEC.md`: the original design (partly historical).
+- `extension.js`: lifecycle and the bar. `widgets.js`: `OverflowTray`, `ClockBubble`, `reparent`. `stylesheet.css`. `color-picker.js`: the picker helper. `schemas/`: the eight settings. `SPEC.md`: the requirements and design.
 - `bash tests/run.sh [-v] [filter]` runs against the GNOME Shell installed on the host (50 on the development machine; the
   total line prints its version). It runs each `tests/*.test.js` in its own isolated headless gnome-shell (private
   runtime dir and D-Bus session, in-memory GSettings; the live session is never touched). `filter` is a file-name
@@ -82,7 +86,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   frame is in `extension.js` or `widgets.js` always fails it. `tests/run.sh --self-test` checks that log filter alone.
   If the GNOME major of the Shell under test is not in `metadata.json`'s `shell-version` (a rolling VM reaching 52), `run.sh`
   prints a note first: the extension will not load there.
-- `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with One Bar already enabled (`login.keyfile`), like a real login;
+- `login.test.js` starts the shell in ubuntu mode (the user mode where there is none) with one-bar already enabled (`login.keyfile`), like a real login;
   `multimon.test.js` adds a second monitor; `tests/run.sh screenshots` also writes screenshots of every layout.
   Tests that need something the machine lacks print `SKIP` with the reason: without the Yaru icon theme (Fedora) the Yaru battery-glyph
   test, without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of `login.test.js`. On a host with the ubuntu
@@ -98,7 +102,7 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   | `opensuse` | openSUSE Tumbleweed | 51.1 | 2254 | `openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2`: `.sha256` signed by the openSUSE Project Signing Key |
   | `arch` | Arch Linux | 51.1 | 2255 | `Arch-Linux-x86_64-cloudimg-<date>.qcow2`: `.SHA256` signed by the arch-boxes key |
 
-  Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which One Bar does not support. `tests/vm.sh create` sets a VM up once
+  Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which one-bar does not support. `tests/vm.sh create` sets a VM up once
   (overlay disk, SSH key, cloud-init, the GNOME packages, snapshot `ready`). `tests/vm.sh run [-v] [filter]` resets the VM to
   that snapshot, boots it, syncs the tree in and runs `tests/run.sh` there (3 shells at once; logs and screenshots come back to
   `results/`), then shuts it down; `ONEBAR_VM=all tests/vm.sh run|stop|update` does that for every VM in turn.
@@ -107,14 +111,14 @@ Uninstall: `gnome-extensions disable one-bar@user.local`, remove the directory, 
   and `ssh` are there too; `tests/vm.sh` alone prints the usage). Each VM has network access (QEMU user
   networking: guests reach the Internet, the LAN and the host's loopback services through NAT; only SSH is forwarded in) and an
   output-only Intel HDA sound card: silent in test runs, played through the host's PipeWire in `desktop` (no capture device).
-- To try One Bar by hand on GNOME 51: `ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs
-  this tree's One Bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
+- To try one-bar by hand on GNOME 51: `ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs
+  this tree's one-bar for the user `onebar` (enabled; Ubuntu Dock disabled), and opens the VM in a QEMU window where GDM logs
   `onebar` in automatically (the account has no password; the lock screen is off). `tests/vm.sh stop` (or closing the
   window) ends it; `run`, `update` and `desktop` refuse to start while any VM's desktop is open. SSH in with `tests/vm.sh ssh`.
 - The Shell listens for its `startup-complete` only after importing the test script, and on GNOME 51 startup often completes
   first, so the script would never run: the harness in `lib.js` then emits the signal again. Should a startup never complete,
   a watchdog in `run.sh` stops that shell after 90 s without a started script and restarts the file (at most twice; the
-  stalled log is kept as `log.tryN`), and says so. `login.test.js` is restarted only once: One Bar is enabled during that startup, so a stall caused by it
+  stalled log is kept as `log.tryN`), and says so. `login.test.js` is restarted only once: one-bar is enabled during that startup, so a stall caused by it
   would come back, and two stalls in a row fail the run.
 
 ## License

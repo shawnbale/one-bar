@@ -6,7 +6,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {harness, test, ok, eq, near, defer, fresh, disable, inst, sleep, rect, isVertical, snapshot, same, setPref, showClockText, panel,
-    clock, label, dot, boxes, gap, pad, lines, plain, layout, natural, notify, addExpanding, POSITIONS, H, W} from './lib.js';
+    clock, label, dot, boxes, gap, pad, lines, plain, relaidOut, clearOfTick, layout, natural, notify, addExpanding, POSITIONS, H, W} from './lib.js';
 
 async function unread() {
     const n = notify();
@@ -19,7 +19,8 @@ async function unread() {
     return n;
 }
 // The clock in a vertical bar while the dot shows: its text as wide, wrapped and unellipsized as before, the dot and it inside the bar.
-function readable(before, msg) {
+async function readable(before, msg) {
+    await relaidOut(label());
     const [bx, , bw] = rect(inst()._bar), [tx, ty, tw, th] = rect(label()), [x, y, w, h] = rect(dot()), [, cy, , ch] = rect(clock());
     near(tw, before.width, 1, `${msg}: text width`);
     eq(lines(), before.lines, `${msg}: text lines`);
@@ -77,10 +78,10 @@ export const run = harness(async () => {
                 for (const format of ['24h', '12h']) {
                     iface.set_string('clock-format', format);
                     await fresh({position: pos, thickness, 'clock-bubble': false});
-                    const before = plain(), n = await unread();
-                    readable(before, format);
+                    const before = await plain(), n = await unread();
+                    await readable(before, format);
                     await n.clear();
-                    eq(plain(), before, `${format}: cleared`);
+                    eq(await plain(), before, `${format}: cleared`);
                 }
                 iface.set_string('clock-format', '24h');
             });
@@ -109,21 +110,22 @@ export const run = harness(async () => {
     });
     await test('left: enabled while the dot shows, and Do Not Disturb hides it', async () => {
         await fresh({position: 'left', 'clock-bubble': false});
-        const before = plain();
+        const before = await plain();
         await unread();
         await fresh({position: 'left', 'clock-bubble': false});
-        readable(before, 'enabled');
+        await readable(before, 'enabled');
         dot()._settings.set_boolean('show-banners', false);
         defer(() => dot()._settings.reset('show-banners'));
         await sleep(400);
         ok(!dot().visible, 'the dot is hidden');
-        eq(plain(), before, 'Do Not Disturb');
+        eq(await plain(), before, 'Do Not Disturb');
         near(rect(clock())[3], before.height, 1, 'the dot leaves no room behind');   // (its own indicator appears in quick settings)
     });
     await test('a text too long for a quarter of the bar still ellipsizes beside the dot, inside the clock', async () => {
         await fresh({position: 'left', 'clock-bubble': false});
         await unread();
         defer(() => (label().text = clock()._clock.clock));
+        await clearOfTick(3);
         label().text = 'word '.repeat(80);
         await sleep(400);
         const [, cy, , ch] = rect(clock()), [, ty, , th] = rect(label()), [, y, , h] = rect(dot());
