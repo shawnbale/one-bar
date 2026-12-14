@@ -11,7 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, settings, inst, setPref, interfaceSettings, look, addIndicator, addIndicators,
-    timeInk, showClockText, clearOfTick, disable, enable, dashIcons} from './lib.js';
+    timeInk, showClockText, clearOfTick, disable, enable, dashIcons, clientWindow, move, button, centre, parkPointer, pressKey} from './lib.js';
 
 // ---- The app icons' look: colors as [r, g, b, a], a and the alphas 0..1.
 const rgba = c => [c.red, c.green, c.blue, c.alpha / 255];
@@ -352,5 +352,88 @@ export const run = harness(async () => {
         eq(look(), stock, 'while One Bar runs');
         await disable();
         eq(look(), stock, 'after it');
+    });
+    await test('icons: the real pointer and the real Tab key show the highlights, on an app icon and on Show Apps', async () => {
+        const E = await fresh({position: 'left'}), apps = E._dash.showAppsButton;
+        const icons = [[dashIcons()[0], dashIcons()[0]], [apps, {icon: E._dash._showAppsIcon.icon, add_style_pseudo_class: c => apps.add_style_pseudo_class(c),
+            remove_style_pseudo_class: c => apps.remove_style_pseudo_class(c)}]];
+        for (const [button_, a] of icons) {
+            const rest = await tile(a), forced = [await tile(a, 'hover'), await tile(a, 'hover', 'active'), await tile(a, 'focus')];
+            await move(...centre(button_));
+            ok(button_.hover, 'hovered');
+            eq(await tile(a), forced[0], 'the hovered tile');
+            await button(Clutter.BUTTON_PRIMARY, true);
+            eq(await tile(a), forced[1], 'the pressed tile');
+            await move(960, 540);   // (released away from it: no click)
+            await button(Clutter.BUTTON_PRIMARY, false);
+            eq(await tile(a), rest, 'at rest again');
+            let presses = 0;
+            Main.panel.statusArea.dateMenu.grab_key_focus();
+            for (; global.stage.key_focus !== button_ && presses < 40; presses++)
+                await pressKey(Clutter.KEY_Tab);
+            ok(global.stage.key_focus === button_, `Tab reached it in ${presses} presses`);
+            eq(await tile(a), forced[2], 'the focused tile');
+            global.stage.set_key_focus(null);
+        }
+    });
+    await test('icons: the running dots take the clock\'s color with no font color, also for apps that start later, and the chosen color wins', async () => {
+        const E = await fresh({position: 'left', 'overflow-tray': false}), label = Main.panel.statusArea.dateMenu._clockDisplay;
+        const dots = () => E._dash._box.get_children().map(c => c.child?._dot).filter(Boolean);
+        const bg = a => a.get_theme_node().get_background_color().to_string(), clock = () => label.get_theme_node().get_foreground_color().to_string();
+        const same = (want, msg) => eq([...new Set(dots().map(bg))], [want], msg);
+        const n = dots().length;
+        await clientWindow('dots');
+        await sleep(1000);
+        ok(dots().length > n, 'a new app icon');
+        same(clock(), 'an app started');
+        setPref('text-color', 'rgb(224,27,36)');
+        await sleep(300);
+        same('#e01b24ff', 'the font color');
+        setPref('text-color', '');
+        await sleep(300);
+        same(clock(), 'the font color reset');
+        for (const [k, v] of [['thickness', 80], ['position', 'bottom'], ['auto-hide', true], ['auto-hide', false], ['position', 'right'], ['thickness', 48]]) {
+            setPref(k, v);
+            await sleep(500);
+            same(clock(), `${k} ${v}`);
+        }
+        const iface = interfaceSettings('color-scheme'), seen = [];
+        for (const scheme of ['prefer-light', 'prefer-dark', 'prefer-light']) {
+            iface.set_string('color-scheme', scheme);
+            await sleep(1500);
+            same(clock(), scheme);
+            seen.push(clock());
+        }
+        ok(seen[0] !== seen[1], `the color followed the style ${seen}`);
+        dots()[0].style = 'margin-left: 1px;';   // another extension's own
+        setPref('text-color', 'rgb(26,95,180)');
+        await sleep(300);
+        ok(dots()[0].style.includes('margin-left: 1px;') && bg(dots()[0]) === '#1a5fb4ff', `the dot keeps its own style: ${dots()[0].style}`);
+        setPref('text-color', '');
+        await sleep(300);
+        ok(dots()[0].style.includes('margin-left: 1px;') && bg(dots()[0]) === clock(), `and in the clock's color again: ${dots()[0].style}`);
+    });
+    await test('icons: the running dots in the overview, with the clock off the stage, and nothing left on the stock dash after disable', async () => {
+        const label = Main.panel.statusArea.dateMenu._clockDisplay, stock = () => Main.overview.dash._box.get_children().map(c => c.child?._dot?.style ?? null);
+        const before = stock();
+        for (let i = 0; i < 2; i++) {
+            Main.overview.show();
+            await sleep(1000);
+            const E = await fresh({position: 'left'});   // enabled while the overview shows
+            const dots = () => [...new Set(E._dash._box.get_children().map(c => c.child?._dot).filter(Boolean).map(d => d.get_theme_node().get_background_color().to_string()))];
+            const clock = () => label.get_theme_node().get_foreground_color().to_string();
+            eq(dots(), [clock()], 'in the overview');
+            Main.overview.hide();
+            await sleep(1000);
+            eq(dots(), [clock()], 'after it');
+            const parent = label.get_parent(), at = parent.get_children().indexOf(label);
+            parent.remove_child(label);   // (another extension took it off the stage)
+            E._paint();
+            parent.insert_child_at_index(label, at);
+            E._paint();
+            eq(dots(), [clock()], 'the clock back');
+            await disable();
+            eq(stock(), before, 'the stock dash\'s dots');
+        }
     });
 });
