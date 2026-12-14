@@ -57,9 +57,8 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   nothing (hidden under a fullscreen window, it would keep the stock panel's height) but still follows fullscreen.
 * **Thickness**: `thickness` × the theme context's scale factor. The bar's font size follows it (thickness / 2.2 px:
   the theme's panel is 2.2em tall), so the em-sized icons, Activities dots and clock scale with it. App icons fill
-  the thickness and shrink only when they would overflow the bar's length: the room is the dash's length plus
-  Show Apps' (together they do not depend on the icon size, so the size never depends on itself), shared by the icons and
-  Show Apps plus one spare icon's length.
+  the thickness and shrink only when they would overflow the room along the bar: the dash's length plus Show Apps',
+  a sum that does not depend on the icon size (so the size cannot flip between two values). One icon's length stays free.
 * **Look**: theme and fonts follow the stock panel live, including its look in the overview, and so do the colors
   unless the user chose one (see "Colors").
 * **Orientation**: on the left and right edges the bar, the panel's boxes, the dash and the quick-settings
