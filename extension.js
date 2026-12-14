@@ -260,6 +260,9 @@ export default class OneBar extends Extension {
             // has run by then. After a scale change the dot has its new size once its texture, a child, is replaced; notify::height
             // would come during allocation, and Clutter warns.)
             this._on(panel.statusArea.dateMenu._indicator, 'notify::visible', remeasure, 'child-added', remeasure);
+            // And when the bar shows again (hidden under a fullscreen window): St restyles only mapped widgets, so the label was
+            // measured with the old font. notify::visible comes after the whole subtree is mapped and styled; notify::mapped, before.
+            this._on(this._bar, 'notify::visible', remeasure);
             // New workspaces get dots in the text color.
             const workspaces = panel.statusArea.activities?.get_first_child();
             workspaces && this._on(workspaces, 'child-added', () => this._paint());
