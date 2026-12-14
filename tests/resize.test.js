@@ -7,7 +7,8 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 
 import {harness, closeMenu, test, ok, eq, defer, fresh, disable, inst, settings, prefs, sleep, move, button, click,
     rclick, parkPointer, centre, rect, workArea, expected, sliver, resizeStrip, visiblePx, pickAt,
-    dashIcons, panel, pointAt, clientWindow, resizeCursor, thickness, CURSOR, POSITIONS, uiScale, W, H, pressKey} from './lib.js';
+    dashIcons, panel, pointAt, clientWindow, resizeCursor, thickness, CURSOR, POSITIONS, uiScale, W, H, pressKey,
+    isVertical, setFavorites, span} from './lib.js';
 
 // The hotspot of the cursor mutter really draws (arrow and resize cursors differ). The drawn cursor follows the
 // actor under the pointer one pointer event late, so the pointer is wiggled onto (x, y) first.
@@ -240,5 +241,34 @@ export const run = harness(async () => {
         settings().set_string('position', 'left');   // the bar moves away from under the still pointer
         await sleep(1000);
         ok(hot() !== resize, `no resize arrow over the old bar spot (${hot()})`);
+    });
+    // Show Apps sits outside the dash and is as large as the icons: sized by the dash's length alone, they flipped between two sizes
+    // forever at one in every (items + 1) lengths. So every one of that many lengths is tried, whatever else is on this machine's bar.
+    await test('icons limited by the bar\'s length keep their size and textures at every length, and fit', async () => {
+        defer(() => setFavorites());
+        for (const [pos, t, n] of [['left', 128, 4], ['right', 128, 4], ['left', 96, 8], ['right', 96, 8], ['left', 48, 18],
+            ['top', 128, 8], ['bottom', 128, 8], ['top', 96, 14], ['bottom', 96, 14], ['top', 48, 40]]) {
+            setFavorites(n);
+            const E = await fresh({position: pos, thickness: t}), filler = new St.Widget(), lengths = n + 2;
+            Main.panel._rightBox.add_child(filler);
+            try {
+                for (let px = 0; px < lengths; px++) {
+                    filler.set_size(isVertical(pos) ? 1 : px, isVertical(pos) ? px : 1);
+                    await sleep(200);
+                    const items = [...dashIcons(), E._dash.showAppsButton], state = () => items.map(i => i._delegate.icon.icon);
+                    const msg = `${pos} ${t} px, ${n} favourites, ${px} px less`, size = E._dash.iconSize, textures = state();
+                    let changes = 0;
+                    const id = E._dash.connect('icon-size-changed', () => changes++);
+                    await sleep(Math.max(150, 2000 / lengths));   // (2 s or more for each bar)
+                    E._dash.disconnect(id);
+                    eq([changes, E._dash.iconSize], [0, size], `the icon size stays ${msg}`);
+                    ok(state().every((icon, i) => icon && icon === textures[i]), `no icon texture is made anew ${msg}`);
+                    ok(size < t - 12, `the length limits the icons (${size}) ${msg}`);
+                    ok(span(pos, E._dash._box.get_last_child())[1] <= span(pos, E._dash)[1] + 0.5, `the icons fit the dash ${msg}`);
+                }
+            } finally {
+                filler.destroy();
+            }
+        }
     });
 });
