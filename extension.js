@@ -670,7 +670,7 @@ export default class OneBar extends Extension {
         // The running dots are white in every theme, and showed only on the theme's dark tile, which is gone: with no font color
         // they take the clock's (the theme's text color, final for the style as set just above; the clock label may be off the stage).
         const clock = Main.panel.statusArea.dateMenu._clockDisplay;
-        const dots = text || (colored && clock.get_stage() ? cssColor(clock.get_theme_node().get_foreground_color().to_string()) : '');
+        const dots = text || (clock.get_stage() ? cssColor(clock.get_theme_node().get_foreground_color().to_string()) : '');
         Main.panel.statusArea.activities?.get_first_child()?.get_children().forEach(a => a?._dot && this._stamp(a._dot, dot(text)));
         this._dash?._box.get_children().forEach(c => c.child?._dot && this._stamp(c.child._dot, dot(dots)));
     }

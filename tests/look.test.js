@@ -296,17 +296,20 @@ export const run = harness(async () => {
         await fresh({position: 'left'});
         const iface = interfaceSettings('accent-color'), accents = iface.settings_schema.get_key('accent-color').get_range().deepUnpack()[1].deepUnpack();
         await eachTheme(async name => {
+            const rings = new Set();
             for (const accent of accents) {
                 iface.set_string('accent-color', accent);
                 await sleep(100);
                 const {fill, ring} = await tile(dashIcons()[0], 'focus');
                 eq([ring?.width, ring?.inset], [2, true], `${name}, ${accent}: a ring`);
+                rings.add(ring.color.join());
                 for (const css of PANELS) {
                     const panel = rgba(Cogl.Color.from_string(css)[1]), filled = over(fill, panel), seen = over(ring.color, filled);
                     const best = Math.max(contrast(seen, filled), contrast(filled, panel));
                     ok(best >= 3, `${name}, ${accent} on ${css}: contrast ${best}`);
                 }
             }
+            eq(rings.size, accents.length, `${name}: each accent color has its own ring`);
             for (const more of ['hover', 'active', 'checked'])
                 eq((await tile(dashIcons()[0], 'focus', more)).ring?.width, 2, `${name}: the ring stays with ${more}`);
         });

@@ -20,9 +20,6 @@ const writeJson = (name, m) => Gio.File.new_for_path(`${GLib.getenv('ONEBAR_SHOT
 const shot = async name => ok(Gio.File.new_for_path(await screenshot(name)).query_exists(null), name);
 
 // ---- The app icons' look (the icons-* shots): measured from the screenshots' own pixels.
-// With ONEBAR_BASELINE set the style assertions are skipped, so that the same test runs on main (to compare the rectangles it writes).
-const BASELINE = !!GLib.getenv('ONEBAR_BASELINE');
-const styleOk = (cond, msg) => BASELINE || ok(cond, msg);
 // A screenshot's pixels: {w, h, at(x, y) -> [r, g, b]}. `keep`: leave its file in the shots directory (else delete it).
 let tmpShots = 0;
 async function pixels(keep) {
@@ -85,7 +82,7 @@ async function shotIcons(name, E, {hover, focus, expectDot = false} = {}) {
     for (const [k, a] of Object.entries(lit)) {
         const r = rect(a.icon ?? a), d = diff(pic, rest, r.map((v, i) => v + (i < 2 ? -3 : 6)));
         seen[k] = d;
-        styleOk(d.max >= 25, `${name}: the ${k} highlight shows (largest change ${d.max}, mean ${d.mean.toFixed(1)})`);
+        ok(d.max >= 25, `${name}: the ${k} highlight shows (largest change ${d.max}, mean ${d.mean.toFixed(1)})`);
     }
     if (expectDot) {
         ok(hasDot.length > 0, `${name}: a running dot is shown`);
@@ -147,9 +144,9 @@ async function shadowAt(pos, t, keep) {
     const m = {pos, t, bar, dash, union, shadowBox: inner.box, paintedBox: all.box, darkest, dashEdge, maxShadowDiff: inner.max};
     log(`SHADOW ${JSON.stringify(m)}`);
     ok(inBox(all.box, bar), `${pos} ${t}: everything the dash paints is inside the bar ${bar}: ${all.box}`);
-    styleOk(inner.box && inBox(inner.box, bar), `${pos} ${t}: the shadow ${inner.box} is inside the bar ${bar}`);
-    styleOk(darkest >= 10, `${pos} ${t}: a visible shadow below the first icon (${darkest} levels darker than the bar)`);
-    styleOk(Math.max(...dashEdge) <= 8, `${pos} ${t}: the shadow is not cut off at the dash's edges (${dashEdge})`);
+    ok(inner.box && inBox(inner.box, bar), `${pos} ${t}: the shadow ${inner.box} is inside the bar ${bar}`);
+    ok(darkest >= 10, `${pos} ${t}: a visible shadow below the first icon (${darkest} levels darker than the bar)`);
+    ok(Math.max(...dashEdge) <= 8, `${pos} ${t}: the shadow is not cut off at the dash's edges (${dashEdge})`);
     return m;
 }
 
