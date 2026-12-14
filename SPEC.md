@@ -65,7 +65,8 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   indicators run vertically, and each indicator's content is centred.
 * **Clock**: wraps in a vertical bar (at words, and inside a word too wide for the bar); its text takes at most a
   quarter of the bar's length, and a longer one ends in "…". The 12-hour clock's figure-space pad is left out there. In
-  a horizontal bar an over-long text ends in "…". It is measured again when the bar shows after being hidden (fullscreen).
+  a horizontal bar an over-long text ends in "…".
+  A vertical bar's clock is measured again when the bar shows after being hidden (under a fullscreen window).
 * **Unread dot**: below the clock's text in a vertical bar, centred, taking its own room on top of the text's quarter
   (the spacer that balances it is hidden there); beside the text in a horizontal bar, as in the stock panel. The clock
   is measured again when the dot shows, hides or gets a new icon texture; that only measures, since restyling the bar

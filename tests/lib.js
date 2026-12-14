@@ -531,7 +531,7 @@ export async function screenshot(name) {
 
 // A maximized Wayland client window (tests/client-window.js) covering the work area; killed when the test ends.
 // `name` makes a distinct application (and title): the same app id would only activate the first window again.
-// (Use a new name per test: the last test's window may still be closing, and a request to a window that is gone ends the Shell.)
+// (Use a new name per test: the last test's window may still be closing, and a request to a window that is gone kills the Shell.)
 export async function clientWindow(name = '') {
     const proc = Gio.Subprocess.new(['gjs', '-m', `${ext().path}/tests/client-window.js`, name], Gio.SubprocessFlags.NONE);
     defer(() => proc.force_exit());

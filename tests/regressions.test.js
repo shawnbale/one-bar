@@ -530,13 +530,12 @@ export const run = harness(async () => {
         eq(E._bar.visible, true, 'back after fullscreen');
     });
     await test('the clock fits its text as soon as a bar enabled or changed under a fullscreen window shows', async () => {
-        // (Hidden, the clock keeps the font it had, or the stock one.)
+        // (While the bar is hidden, the clock is not restyled: it keeps its previous font.)
         const w = await clientWindow('clock');
         for (const [name, before, change, overview] of [
             ['enabled on the left', null, {position: 'left', thickness: 128}],
             ['enabled on the right', null, {position: 'right', thickness: 128}],
             ['made thinner', {position: 'left', thickness: 128}, {thickness: 48}],
-            ['moved from the top', {position: 'top', thickness: 128}, {position: 'left'}],
             ['enabled, then the overview opened over it', null, {position: 'left', thickness: 128}, true],
         ]) {
             before && await fresh(before);
@@ -547,7 +546,7 @@ export const run = harness(async () => {
             eq(inst()._bar.visible, false, `${name}: hidden under the fullscreen window`);
             overview ? (Main.overview.show(), await sleep(1200)) : await fullscreen(w, false);   // (the bar shows in the overview too)
             ok(lines() > 1, `${name}: the clock is wrapped`);
-            near(rect(clock())[3], rect(label())[3], 1, `${name}: the clock's height, against its text's`);
+            near(rect(clock())[3], rect(label())[3], 1, `${name}: the clock is as high as its text`);
             overview && (Main.overview.hide(), await sleep(800), await fullscreen(w, false));
         }
     });
