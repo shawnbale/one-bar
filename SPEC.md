@@ -102,14 +102,16 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   unread dot, and the workspace and running-app dots. App icons, popups and menus keep their own colors. **Reset
   colors** resets both settings.
 * An empty setting, or one that is no color, means the theme's color, followed live. In the overview the bar always has
-  the theme's look.
+  the theme's look. With no font color the running-app dots (white in every theme) take the clock's theme color, so they
+  show on a light bar; the workspace dots are the theme's own then.
 * The warnings never take the font color: while one is set, the privacy indicators are orange (`#ff7800`) and the screen
   recording and sharing buttons keep the theme's background, with a light text (`#fafafb`).
 * The theme's white hover and focus highlight is not adapted: it hardly shows on a light panel color, nor do the orange
   privacy indicators on an orange one.
 * **How**: `_paint()` writes an inline `color` and `background-color` on the bar, as `rgba()` (St drops 8-digit hex), and
   a style class that makes the buttons inherit the color. The workspace and running dots are backgrounds, so each gets an
-  inline style in front of its own, taken out again without touching the rest.
+  inline style in front of its own, taken out again without touching the rest. With no font color only the running dots get one, the
+  clock's theme color, read after the bar's own style is written and again when the theme changes (`_apply()`).
 * **Picker**: GTK cannot run inside the Shell, so a color item starts `gjs -m color-picker.js`, which shows
   `Gtk.ColorDialog` and prints the chosen color. It starts from the chosen color, else the theme's (as it is outside the overview). One runs at a time:
   a second choice and `disable()` kill it, and a result that comes after either is dropped. Cancelling changes nothing.

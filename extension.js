@@ -27,7 +27,7 @@
 //   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry's root and proxy to our bar);
 //   statusArea.dateMenu._clock (its WallClock: the stock clock text, put back when the bar turns horizontal; in a vertical bar the
 //     label shows it without the 12-hour figure-space pad);
-//   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, its text at most a
+//   statusArea.dateMenu._clockDisplay (also its theme color, read for the running dots) / ._minHPadding and its first child (wrapped clock in a vertical bar, its text at most a
 //     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
 //   statusArea.dateMenu._indicator (the unread dot: in a vertical bar the clock's first child, the row of spacer, text and dot, turns
 //     vertical and the spacer, the child constrained to the dot's size, is hidden; both go back; the clock is re-measured when the
@@ -57,7 +57,7 @@
 //     _separator / _maxWidth / iconSize / _showLabelTimeoutId / _resetHoverTimeoutId (cancelled in our undo: the stock
 //     Dash leaks them when destroyed) / _endItemDrag() (called in our undo: a Dash destroyed mid-drag would keep its
 //     DND drag monitor), plus _box's children's _menu, their .child's _dot (the running dot,
-//     colored like the workspace dots) and _delegate.icon (BaseIcon: .icon, .setIconSize);
+//     colored like the workspace dots, or, with no font color, like the clock) and _delegate.icon (BaseIcon: .icon, .setIconSize);
 //   the stock Dash registering itself as a focus group (we remove it, so Tab moves through the whole bar);
 //   DashIcon._menu / ._popupMenuSide and Dash._dragPlaceholder / ._separator, with the methods patched
 //     through InjectionManager (DashIcon.popupMenu, Dash.handleDragOver, Dash._adjustIconSize, DashItemContainer.showLabel); they
@@ -666,8 +666,13 @@ export default class OneBar extends Extension {
             colored && !this._bar.has_style_pseudo_class('overview') ? cssColor(this._settings.get_string(key)) : '');
         this._bar.style_class = [this._vertical && 'one-bar-vertical', text && 'one-bar-text'].filter(Boolean).join(' ');
         this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;${panel && `background-color: ${panel};`}${text && `color: ${text};`}`;
-        [...Main.panel.statusArea.activities?.get_first_child()?.get_children() ?? [], ...this._dash?._box.get_children().map(c => c.child) ?? []]
-            .forEach(a => a?._dot && this._stamp(a._dot, text && `background-color: ${text};`));
+        const dot = c => c && `background-color: ${c};`;
+        // The running dots are white in every theme, and showed only on the theme's dark tile, which is gone: with no font color
+        // they take the clock's (the theme's text color, final for the style as set just above; the clock label may be off the stage).
+        const clock = Main.panel.statusArea.dateMenu._clockDisplay;
+        const dots = text || (colored && clock.get_stage() ? cssColor(clock.get_theme_node().get_foreground_color().to_string()) : '');
+        Main.panel.statusArea.activities?.get_first_child()?.get_children().forEach(a => a?._dot && this._stamp(a._dot, dot(text)));
+        this._dash?._box.get_children().forEach(c => c.child?._dot && this._stamp(c.child._dot, dot(dots)));
     }
 
     // Inline style `css` ('': none) in front of the actor's own. Only what was put there (the first occurrence:

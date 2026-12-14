@@ -23,7 +23,7 @@ Return, Space and the arrow pointing away from the edge also open the settings m
   the theme's red and orange with a light text (`#fafafb`), whatever the theme's shades are. The theme's white highlight of a hovered or
   focused button is not adapted: it hardly shows on a light panel color, nor do the orange privacy
   indicators on an orange one. In the overview the bar has the
-  theme's look (the color picker still starts from the theme's color outside it); "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again.
+  theme's look (the color picker still starts from the theme's color outside it); "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again (with no font color the running-app dots, white in every theme, take the clock's color).
 
 ## Install
 1. Clone, symlink or copy this directory to `~/.local/share/gnome-shell/extensions/one-bar@user.local`, e.g.

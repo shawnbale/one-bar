@@ -30,12 +30,15 @@
    shows on any color), the keyboard focus a ring in a light tint of the accent color on a dark fill, pressed only a stronger fill.
    #panel and #dash together outrank every state rule of the theme; of these rules the later wins. */
 #panel #dash .overview-tile .overview-icon { background-color: transparent; }
+/* Show Apps sits outside #dash, so the theme gives it neither the app icons' corners (16 px) nor their highlights: both are added here. */
+#panel > .dash-item-container .show-apps .overview-icon { background-color: transparent; border-radius: 16px; }
 #panel #dash .overview-tile .overview-icon StIcon { icon-shadow: 0 2px 4px rgba(0, 0, 0, 0.4); }
-#panel #dash .overview-tile:hover .overview-icon, #panel #dash .overview-tile:checked .overview-icon {
+#panel #dash .overview-tile:hover .overview-icon, #panel #dash .overview-tile:checked .overview-icon,
+#panel > .dash-item-container .show-apps:hover .overview-icon, #panel > .dash-item-container .show-apps:checked .overview-icon {
     background-color: rgba(255, 255, 255, 0.22); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); }
-#panel #dash .overview-tile:focus .overview-icon {
+#panel #dash .overview-tile:focus .overview-icon, #panel > .dash-item-container .show-apps:focus .overview-icon {
     background-color: rgba(0, 0, 0, 0.45); box-shadow: inset 0 0 0 2px st-mix(-st-accent-color, #ffffff, 45%) !important; }
-#panel #dash .overview-tile:active .overview-icon { background-color: rgba(255, 255, 255, 0.34); }
+#panel #dash .overview-tile:active .overview-icon, #panel > .dash-item-container .show-apps:active .overview-icon { background-color: rgba(255, 255, 255, 0.34); }
 
 /* widgets */
 .one-bar-clock-bubble { font-size: 28pt; font-weight: bold; padding: 6px 18px; }
