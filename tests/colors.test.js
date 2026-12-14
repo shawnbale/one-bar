@@ -2,6 +2,7 @@
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -310,6 +311,17 @@ export const run = harness(async () => {
             await parkPointer();
         });
     }
+    await test('the picker starts no GPU driver (loading them took most of the time until it showed)', async () => {
+        const E = await fresh({position: 'left'});
+        choose('Panel color');
+        const id = E._picker.get_identifier();
+        ok(await picker('Panel color'), 'it opened');
+        const maps = new TextDecoder().decode(GLib.file_get_contents(`/proc/${id}/maps`)[1]);
+        ok(maps.includes('libgtk-4'), 'the picker\'s own process');
+        eq([...new Set(maps.match(/lib(vulkan_|nvidia|gallium)[^/ \n]*/g))], [], 'GPU drivers');
+        await pressKey(Clutter.KEY_Escape);
+        ok(await gone(), 'closed');
+    });
     await test('one picker at a time: a second choice replaces the first', async () => {
         await fresh({position: 'left'});
         choose('Panel color');

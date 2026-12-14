@@ -1,13 +1,55 @@
 // The bar's look: the vertical 12-hour clock without the figure-space pad, indicators centred across a vertical bar, and the
-// stock panel's overview look; colours and font follow GNOME Settings live (all as the stock panel).
+// stock panel's overview look; colours and font follow GNOME Settings live (all as the stock panel). The app icons' own look: a
+// soft shadow instead of the theme's opaque tile, and highlights that show on every panel color.
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 import System from 'system';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 import {harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, settings, inst, setPref, interfaceSettings, look, addIndicator, addIndicators,
-    timeInk, showClockText, clearOfTick, disable, enable} from './lib.js';
+    timeInk, showClockText, clearOfTick, disable, enable, dashIcons} from './lib.js';
+
+// ---- The app icons' look: colors as [r, g, b, a], a and the alphas 0..1.
+const rgba = c => [c.red, c.green, c.blue, c.alpha / 255];
+const over = (c, below) => [...[0, 1, 2].map(i => c[i] * c[3] + below[i] * (1 - c[3])), 1];
+const luminance = c => [0.2126, 0.7152, 0.0722].reduce((sum, k, i) => {
+    const v = c[i] / 255;
+    return sum + k * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+}, 0);
+const contrast = (a, b) => {   // WCAG's contrast ratio, 1 to 21
+    const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (light + 0.05) / (dark + 0.05);
+};
+const PANELS = ['rgb(97,53,131)', 'rgb(220,138,221)', 'rgb(0,0,0)', 'rgb(255,255,255)', 'rgb(128,128,128)', 'rgb(26,62,114)', 'rgb(38,162,105)',
+    'rgb(246,211,45)', 'rgb(165,29,45)'];
+// The tile of an app icon with the pseudo-classes `states`: its fill and its ring (null: none).
+async function tile(a, ...states) {
+    states.forEach(s => a.add_style_pseudo_class(s));
+    await sleep(250);   // (the theme fades the tile over 100 ms)
+    const node = a.icon.get_theme_node(), ring = node.get_box_shadow();
+    const t = {fill: rgba(node.get_background_color()), ring: ring && ring.color.alpha ? {color: rgba(ring.color), width: ring.spread, inset: ring.inset} : null};
+    states.forEach(s => a.remove_style_pseudo_class(s));
+    return t;
+}
+// Every theme at hand: GNOME's and (on Ubuntu) Yaru's, each light, dark and high contrast. Put back when the test ends.
+async function eachTheme(fn) {
+    const iface = interfaceSettings('color-scheme'), a11y = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.interface'});
+    const load = css => (Main.setThemeStylesheet(css), Main.loadTheme());
+    defer(() => (a11y.reset('high-contrast'), load(null)));
+    const yaru = ['Yaru', 'Yaru-dark'].map(n => `/usr/share/themes/${n}/gnome-shell/gnome-shell.css`).filter(f => GLib.file_test(f, GLib.FileTest.EXISTS));
+    for (const [name, css, scheme, contrasty] of [['GNOME light', null, 'prefer-light', false], ['GNOME dark', null, 'prefer-dark', false],
+        ['GNOME high contrast', null, 'prefer-dark', true], ...yaru.map(f => [f, f, 'prefer-dark', false])]) {
+        iface.set_string('color-scheme', scheme);
+        a11y.set_boolean('high-contrast', contrasty);
+        load(css);
+        await sleep(800);
+        await fn(name);
+    }
+}
 
 // The stock text is written back by One Bar (the faked WallClock is not bound to the label): `step` makes it do that, and `stage`
 // puts the stripped text up again. A real minute tick writes the real clock's text over it, so a miss is staged and tried again
@@ -223,5 +265,92 @@ export const run = harness(async () => {
                 await sleep(1000);
             }
         }
+    });
+    await test('icons: no tile at rest, a soft shadow that follows the icon, in every theme', async () => {
+        await fresh({position: 'left'});
+        await eachTheme(async name => {
+            for (const a of dashIcons()) {
+                const {fill, ring} = await tile(a), [found, shadow] = a.icon.icon.get_theme_node().lookup_shadow('icon-shadow', false);
+                eq([fill[3], ring], [0, null], `${name}: no tile`);
+                ok(found, `${name}: the icon has a shadow`);
+                eq([shadow.xoffset, shadow.yoffset, shadow.blur, shadow.color.alpha], [0, 2, 4, 102], `${name}: the shadow`);
+            }
+        });
+    });
+    await test('icons: hover, pressed and checked show on every panel color, in every theme', async () => {
+        await fresh({position: 'left'});
+        await eachTheme(async name => {
+            for (const states of [['hover'], ['checked'], ['hover', 'active']]) {
+                const {fill, ring} = await tile(dashIcons()[0], ...states);
+                for (const css of PANELS) {
+                    const panel = rgba(Cogl.Color.from_string(css)[1]), filled = over(fill, panel);
+                    const seen = Math.max(contrast(filled, panel), ring ? contrast(over(ring.color, filled), panel) : 1);
+                    ok(seen >= 1.3, `${name}: ${states} on ${css}: contrast ${seen}`);
+                }
+            }
+            const [hover, pressed] = [await tile(dashIcons()[0], 'hover'), await tile(dashIcons()[0], 'hover', 'active')];
+            ok(pressed.fill[3] > hover.fill[3], `${name}: pressed is stronger than hover`);
+        });
+    });
+    await test('icons: the keyboard focus ring stands out (3:1) on every panel color, with every accent color, in every theme, also hovered and pressed', async () => {
+        await fresh({position: 'left'});
+        const iface = interfaceSettings('accent-color'), accents = iface.settings_schema.get_key('accent-color').get_range().deepUnpack()[1].deepUnpack();
+        await eachTheme(async name => {
+            for (const accent of accents) {
+                iface.set_string('accent-color', accent);
+                await sleep(100);
+                const {fill, ring} = await tile(dashIcons()[0], 'focus');
+                eq([ring?.width, ring?.inset], [2, true], `${name}, ${accent}: a ring`);
+                for (const css of PANELS) {
+                    const panel = rgba(Cogl.Color.from_string(css)[1]), filled = over(fill, panel), seen = over(ring.color, filled);
+                    const best = Math.max(contrast(seen, filled), contrast(filled, panel));
+                    ok(best >= 3, `${name}, ${accent} on ${css}: contrast ${best}`);
+                }
+            }
+            for (const more of ['hover', 'active'])
+                eq((await tile(dashIcons()[0], 'focus', more)).ring?.width, 2, `${name}: the ring stays with ${more}`);
+        });
+    });
+    await test('icons: with no font color chosen the running dots have the clock\'s color, so they show on the theme\'s bar, live in every theme and in the overview', async () => {
+        const E = await fresh({position: 'left'}), label = Main.panel.statusArea.dateMenu._clockDisplay;
+        const seen = () => [dashIcons()[0]._dot.get_theme_node().get_background_color(), label.get_theme_node().get_foreground_color()].map(rgba);
+        await eachTheme(async name => {
+            const [dot, text] = seen();
+            eq(dot, text, `${name}: the dot`);
+            ok(contrast(dot, rgba(E._bar.get_theme_node().get_background_color())) >= 3, `${name}: it shows on the bar`);
+            Main.overview.show();
+            await sleep(1000);
+            eq(...seen(), `${name}: in the overview`);
+            Main.overview.hide();
+            await sleep(1000);
+            eq(...seen(), `${name}: after it`);
+        });
+    });
+    await test('icons: Show Apps has no tile at rest and the app icons\' highlights, in every theme', async () => {
+        const E = await fresh({position: 'left'}), apps = E._dash.showAppsButton, as = {icon: E._dash._showAppsIcon.icon,
+            add_style_pseudo_class: c => apps.add_style_pseudo_class(c), remove_style_pseudo_class: c => apps.remove_style_pseudo_class(c)};
+        await eachTheme(async name => {
+            for (const states of [[], ['hover'], ['checked'], ['focus'], ['hover', 'active'], ['focus', 'active']])
+                eq(await tile(as, ...states), await tile(dashIcons()[0], ...states), `${name}: ${states}`);
+            const radius = a => a.get_theme_node().get_border_radius(St.Corner.TOPLEFT);
+            eq(radius(as.icon), radius(dashIcons()[0].icon), `${name}: the corners`);
+        });
+    });
+    await test('icons: the overview\'s own dash keeps the theme\'s tiles, while One Bar runs and after', async () => {
+        await disable();
+        const look = () => Main.overview.dash._box.get_children().map(c => c.child).filter(c => c?.app).map(a => {
+            const node = a.icon.get_theme_node();
+            return [rgba(node.get_background_color()), a.icon.icon.get_theme_node().lookup_shadow('icon-shadow', false)[0]];
+        });
+        Main.overview.show();
+        await sleep(1000);
+        const stock = look();
+        ok(stock.length && stock.every(([fill, shadow]) => fill[3] === 1 && !shadow), `the theme's tiles ${JSON.stringify(stock)}`);
+        Main.overview.hide();
+        await sleep(1000);
+        await fresh({position: 'left'});
+        eq(look(), stock, 'while One Bar runs');
+        await disable();
+        eq(look(), stock, 'after it');
     });
 });
