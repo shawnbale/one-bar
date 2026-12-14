@@ -531,7 +531,7 @@ export const run = harness(async () => {
     });
     await test('the clock fits its text as soon as a bar enabled or changed under a fullscreen window shows', async () => {
         // (Hidden, the clock keeps the font it had, or the stock one.)
-        const w = await clientWindow('gap');
+        const w = await clientWindow('clock');
         for (const [name, before, change, overview] of [
             ['enabled on the left', null, {position: 'left', thickness: 128}],
             ['enabled on the right', null, {position: 'right', thickness: 128}],
