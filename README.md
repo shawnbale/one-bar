@@ -21,9 +21,12 @@ Return, Space and the arrow pointing away from the edge also open the settings m
   tray and third-party symbolic icons, the power glyph, Show Apps, the unread dot, and the workspace and running-app dots. App icons,
   popups and menus keep their own colors; while a font color is set, the privacy indicators are orange (`#ff7800`; stock Yaru shows them white) and the screen-recording/sharing buttons keep
   the theme's red and orange with a light text (`#fafafb`), whatever the theme's shades are. The theme's white highlight of a hovered or
-  focused button is not adapted: it hardly shows on a light panel color, nor do the orange privacy
+  focused panel button (not of an app icon: see below) is not adapted: it hardly shows on a light panel color, nor do the orange privacy
   indicators on an orange one. In the overview the bar has the
   theme's look (the color picker still starts from the theme's color outside it); "Reset colors" (or an empty setting) gives both back to the theme, which the bar then follows live again (with no font color the running-app dots, white in every theme, take the clock's color).
+- **App icons** have a soft see-through shadow instead of the theme's opaque gray tile, so they suit any panel color. With Show Apps they share
+  highlights that show on light and dark colors alike: a light fill with a thin dark edge under the pointer, and for the keyboard focus a ring in a
+  light tint of the accent color on a dark fill. The overview's own dash keeps the theme's tiles.
 
 ## Install
 1. Clone, symlink or copy this directory to `~/.local/share/gnome-shell/extensions/one-bar@user.local`, e.g.
