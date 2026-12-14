@@ -25,6 +25,20 @@
 #panel > .dash-item-container { margin-left: 18px; }
 #panel.one-bar-vertical > .dash-item-container { margin-left: 0; margin-top: 12px; }   /* + Activities' own 6 px below it */
 
+/* App icons: a soft shadow that follows the icon instead of the theme's opaque gray tile. The colors are see-through or the accent's, so
+   they suit any panel color: hover and checked are a light fill with a thin dark edge (one of them shows on any color), the keyboard
+   focus a ring in a light tint of the accent color on a dark fill, pressed only a stronger fill. Show Apps sits outside #dash, where the
+   theme styles no icon, so it gets the corners and the highlights here too. Two ids outrank the theme's state rules (its focus ring is
+   !important, so ours is too); of these rules the later wins. */
+#panel #dash .overview-tile .overview-icon, #panel > .dash-item-container .show-apps .overview-icon { background-color: transparent; border-radius: 16px; }
+#panel #dash .overview-tile .overview-icon StIcon { icon-shadow: 0 2px 4px rgba(0, 0, 0, 0.4); }
+#panel #dash .overview-tile:hover .overview-icon, #panel #dash .overview-tile:checked .overview-icon,
+#panel > .dash-item-container .show-apps:hover .overview-icon, #panel > .dash-item-container .show-apps:checked .overview-icon {
+    background-color: rgba(255, 255, 255, 0.22); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); }
+#panel #dash .overview-tile:focus .overview-icon, #panel > .dash-item-container .show-apps:focus .overview-icon {
+    background-color: rgba(0, 0, 0, 0.5); box-shadow: inset 0 0 0 2px st-mix(-st-accent-color, #ffffff, 45%) !important; }
+#panel #dash .overview-tile:active .overview-icon, #panel > .dash-item-container .show-apps:active .overview-icon { background-color: rgba(255, 255, 255, 0.34); }
+
 /* widgets */
 .one-bar-clock-bubble { font-size: 28pt; font-weight: bold; padding: 6px 18px; }
 

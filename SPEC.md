@@ -72,6 +72,11 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
 * **Popups**: panel menus, app icon menus, the settings menu, the tray and the bubble open away from the bar's edge;
   dash labels sit beside the icon on the inside of the screen.
 * **App icons**: the stock ones, with every entry of their stock menu; reordering by drag works in a vertical bar too.
+* **App icon look**: a soft `icon-shadow` that follows the icon's shape replaces the theme's opaque gray tile, in CSS only and in
+  colors that need no knowledge of the panel color. Hover and checked: a light see-through fill with a thin dark edge. Keyboard
+  focus: a 2 px ring in a light tint of the accent color on a dark fill, which gives it a contrast of at least 3:1 on any opaque
+  panel color. Pressed: a stronger light fill. Show Apps has the same highlights; its own icon gets no shadow. The same in every theme, high contrast
+  included; the overview's own dash stays stock.
 * **Show Apps**: opens the app grid (from the window picker too) or closes the overview; its checked state follows
   the overview's own button. The overview's stock dash is hidden while one-bar runs.
 * **Hot corners** keep working, and Ctrl+Alt+Tab's "Top Bar" entry focuses the bar.
@@ -102,18 +107,21 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   unread dot, and the workspace and running-app dots. App icons, popups and menus keep their own colors. **Reset
   colors** resets both settings.
 * An empty setting, or one that is no color, means the theme's color, followed live. In the overview the bar always has
-  the theme's look.
+  the theme's look. With no font color the running-app dots (white in every theme) take the clock's theme color, so they
+  show on a light bar; the workspace dots are the theme's own then.
 * The warnings never take the font color: while one is set, the privacy indicators are orange (`#ff7800`) and the screen
   recording and sharing buttons keep the theme's background, with a light text (`#fafafb`).
-* The theme's white hover and focus highlight is not adapted: it hardly shows on a light panel color, nor do the orange
-  privacy indicators on an orange one.
+* The theme's white hover and focus highlight of the panel buttons is not adapted: it hardly shows on a light panel color,
+  nor do the orange privacy indicators on an orange one.
 * **How**: `_paint()` writes an inline `color` and `background-color` on the bar, as `rgba()` (St drops 8-digit hex), and
   a style class that makes the buttons inherit the color. The workspace and running dots are backgrounds, so each gets an
-  inline style in front of its own, taken out again without touching the rest.
+  inline style in front of its own, taken out again without touching the rest. With no font color only the running dots get one, the
+  clock's theme color, read after the bar's own style is written and again when the theme changes (`_apply()`).
 * **Picker**: GTK cannot run inside the Shell, so a color item starts `gjs -m color-picker.js`, which shows
   `Gtk.ColorDialog` and prints the chosen color. It starts from the chosen color, else the theme's (as it is outside the overview). One runs at a time:
   a second choice and `disable()` kill it, and a result that comes after either is dropped. Cancelling changes nothing.
-  It needs `gjs` with GTK 4 and libadwaita; without `gjs` on the PATH the item only logs an error.
+  GTK draws it with the CPU (`GSK_RENDERER=cairo`, unless the environment sets another): loading the GPU drivers took most of the
+  time until the dialog showed. It needs `gjs` with GTK 4 and libadwaita; without `gjs` on the PATH the item only logs an error.
 
 ## Auto-hide
 

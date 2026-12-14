@@ -2,6 +2,7 @@
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -310,6 +311,34 @@ export const run = harness(async () => {
             await parkPointer();
         });
     }
+    // (a loaded GPU driver shows in the process's memory map; that the pattern finds one here is shown by the second test)
+    await test('the picker starts no GPU driver (loading them took most of the time until it showed)', async () => {
+        const E = await fresh({position: 'left'});
+        choose('Panel color');
+        const id = E._picker.get_identifier();
+        ok(await picker('Panel color'), 'it opened');
+        const maps = new TextDecoder().decode(GLib.file_get_contents(`/proc/${id}/maps`)[1]);
+        ok(maps.includes('libgtk-4'), 'the picker\'s own process');
+        eq([...new Set(maps.match(/lib(vulkan_|nvidia|gallium)[^/ \n]*/g))], [], 'GPU drivers');
+        await pressKey(Clutter.KEY_Escape);
+        ok(await gone(), 'closed');
+    });
+    await test('a GSK_RENDERER the user set is kept, and the picker still returns the color', async () => {
+        const E = await fresh({position: 'left'}), was = GLib.getenv('GSK_RENDERER');
+        defer(() => was === null ? GLib.unsetenv('GSK_RENDERER') : GLib.setenv('GSK_RENDERER', was, true));
+        GLib.setenv('GSK_RENDERER', 'ngl', true);
+        choose('Panel color');
+        const id = E._picker.get_identifier();
+        const w = await picker('Panel color');
+        ok(w, 'it opened');
+        const maps = new TextDecoder().decode(GLib.file_get_contents(`/proc/${id}/maps`)[1]);
+        ok(/lib(vulkan_|nvidia|gallium)/.test(maps), 'it draws as the user chose (with the GPU)');
+        await clickIn(w, ...SWATCH);
+        await clickIn(w, ...SELECT);
+        ok(await gone(), 'closed');
+        await sleep(400);
+        eq(Cogl.Color.from_string(prefs().get_string('panel-color'))[1].to_string(), '#99c1f1ff', 'the chosen color');
+    });
     await test('one picker at a time: a second choice replaces the first', async () => {
         await fresh({position: 'left'});
         choose('Panel color');

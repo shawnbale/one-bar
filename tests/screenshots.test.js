@@ -4,19 +4,49 @@
 // (and themes) can be compared by numbers, not only by eye (tests/vm.sh copies both back).
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
-import {harness, closeMenu, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
+import {W, H, harness, closeMenu, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
     barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale, near, eq, disable, settings,
-    look, addIndicators, timeInk, showClockText, interfaceSettings} from './lib.js';
+    look, addIndicators, timeInk, showClockText, interfaceSettings, clientWindow} from './lib.js';
 
 const writeJson = (name, m) => Gio.File.new_for_path(`${GLib.getenv('ONEBAR_SHOTS')}/${name}.json`)
     .replace_contents(JSON.stringify(m, null, 1), null, false, Gio.FileCreateFlags.NONE, null);
 
 const shot = async name => ok(Gio.File.new_for_path(await screenshot(name)).query_exists(null), name);
 
+// A screenshot's pixels: at(x, y) is the red value (enough on a white bar).
+async function pixels(name) {
+    const pb = GdkPixbuf.Pixbuf.new_from_file(await screenshot(name)), data = pb.get_pixels(), [n, stride] = [pb.get_n_channels(), pb.get_rowstride()];
+    return {at: (x, y) => data[y * stride + x * n]};
+}
+// The app icons' shadow on a white bar, found by comparing the picture with one without it: nothing of it is outside the bar, and the
+// outermost pixel lines of the dash, which clips its icons, hold only the blur's faint tail (a cut-off shadow would be dark there).
+async function shadowIsWhole(pos, t) {
+    const E = await fresh({position: pos, thickness: t, 'panel-color': 'rgb(255,255,255)'});
+    await parkPointer(500);
+    const icons = dashIcons().map(a => a.icon.icon);   // (only now: an icon is made anew when its size changes)
+    const box = a => (([x, y, w, h]) => [Math.floor(x), Math.floor(y), Math.ceil(x + w) - 1, Math.ceil(y + h) - 1])(rect(a));
+    const bar = box(E._bar), dash = box(E._dash);   // (before the styles below, which unsettle the dash's size for a moment)
+    const lit = await pixels(`icons-edge-${pos}-${t}`);
+    icons.forEach(i => i.set_style('icon-shadow: none;'));
+    await sleep(300);
+    const flat = await pixels(`icons-edge-${pos}-${t}-no-shadow`);
+    ok(icons.every((i, n) => i === dashIcons()[n].icon.icon), `${pos} ${t}: the icons are still the same`);
+    icons.forEach(i => i.set_style(null));
+    const within = (x, y, [x1, y1, x2, y2]) => x >= x1 && x <= x2 && y >= y1 && y <= y2;
+    const inner = dash.map((v, i) => v + (i < 2 ? 1 : -1)), most = {outside: 0, edge: 0, inside: 0};
+    for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+            const where = !within(x, y, bar) ? 'outside' : within(x, y, inner) ? 'inside' : within(x, y, dash) ? 'edge' : null;
+            if (where)   // (the rest of the bar has the clock, which may tick)
+                most[where] = Math.max(most[where], Math.abs(flat.at(x, y) - lit.at(x, y)));
+        }
+    ok(most.outside <= 1 && most.edge <= 8 && most.inside >= 10, `${pos} ${t}: the shadow's darkest pixel ${JSON.stringify(most)}`);
+}
 
 const THICKNESSES = [32, 48, 128];
 const rounded = a => (a?.mapped ? rect(a).map(v => Math.round(v * 10) / 10) : null);
@@ -143,6 +173,32 @@ export const run = harness(async () => {
                 await sleep(600);
                 await shot(`yaru-layout-${pos}-${t}`);
             }
+    });
+
+    // ---- The app icons (the icons-* shots; their colors are measured in look.test.js).
+    await test('screenshots: icons: hover, focus and a running dot on several panel colors and at scale 2', async () => {
+        const ctx = St.ThemeContext.get_for_stage(global.stage);
+        defer(async () => (ctx.scale_factor = 1, setFavorites(), await sleep(800)));
+        setFavorites(4);
+        await clientWindow();
+        for (const [name, color, scale] of [['theme', '', 1], ['purple', 'rgb(97,53,131)', 1], ['pink', 'rgb(220,138,221)', 1],
+            ['white', 'rgb(255,255,255)', 1], ['yellow', 'rgb(246,211,45)', 1], ['scale2', 'rgb(97,53,131)', 2]]) {
+            ctx.scale_factor = scale;
+            await fresh({position: 'bottom', 'panel-color': color});
+            await sleep(800);
+            await move(...centre(dashIcons()[1]), 400);
+            dashIcons()[2].grab_key_focus();
+            await sleep(300);
+            await shot(`icons-${name}`);
+            global.stage.set_key_focus(null);
+        }
+    });
+    await test('screenshots: icons: the shadow is whole and inside the bar, on all four edges at 32, 48 and 128', async () => {
+        defer(() => setFavorites());
+        setFavorites(2);   // (few enough to keep their full size at 128 px)
+        for (const t of THICKNESSES)
+            for (const pos of POSITIONS)
+                await shadowIsWhole(pos, t);
     });
 
     // ---- The three refinements as they look (the refine-* shots).
