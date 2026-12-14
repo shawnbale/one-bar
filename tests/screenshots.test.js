@@ -29,14 +29,16 @@ async function shadowIsWhole(pos, t) {
     const E = await fresh({position: pos, thickness: t, 'panel-color': 'rgb(255,255,255)'});
     await parkPointer(500);
     const icons = dashIcons().map(a => a.icon.icon);   // (only now: an icon is made anew when its size changes)
+    const box = a => (([x, y, w, h]) => [Math.floor(x), Math.floor(y), Math.ceil(x + w) - 1, Math.ceil(y + h) - 1])(rect(a));
+    const bar = box(E._bar), dash = box(E._dash);   // (before the styles below, which unsettle the dash's size for a moment)
     const lit = await pixels(`icons-edge-${pos}-${t}`);
     icons.forEach(i => i.set_style('icon-shadow: none;'));
     await sleep(300);
     const flat = await pixels(`icons-edge-${pos}-${t}-no-shadow`);
+    ok(icons.every((i, n) => i === dashIcons()[n].icon.icon), `${pos} ${t}: the icons are still the same`);
     icons.forEach(i => i.set_style(null));
-    const box = a => (([x, y, w, h]) => [Math.floor(x), Math.floor(y), Math.ceil(x + w) - 1, Math.ceil(y + h) - 1])(rect(a));
     const within = (x, y, [x1, y1, x2, y2]) => x >= x1 && x <= x2 && y >= y1 && y <= y2;
-    const bar = box(E._bar), dash = box(E._dash), inner = dash.map((v, i) => v + (i < 2 ? 1 : -1)), most = {outside: 0, edge: 0, inside: 0};
+    const inner = dash.map((v, i) => v + (i < 2 ? 1 : -1)), most = {outside: 0, edge: 0, inside: 0};
     for (let y = 0; y < H; y++)
         for (let x = 0; x < W; x++) {
             const where = !within(x, y, bar) ? 'outside' : within(x, y, inner) ? 'inside' : within(x, y, dash) ? 'edge' : null;
@@ -193,7 +195,7 @@ export const run = harness(async () => {
     });
     await test('screenshots: icons: the shadow is whole and inside the bar, on all four edges at 32, 48 and 128', async () => {
         defer(() => setFavorites());
-        setFavorites(4);
+        setFavorites(2);   // (few enough to keep their full size at 128 px)
         for (const t of THICKNESSES)
             for (const pos of POSITIONS)
                 await shadowIsWhole(pos, t);
