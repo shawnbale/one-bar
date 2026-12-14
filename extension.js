@@ -388,7 +388,8 @@ export default class OneBar extends Extension {
             return orig.call(this, source, actor, x, y, ...rest);
         });
         // Stock sizing picks one of the fixed sizes (16 px icons in a 32 px bar): fill the thickness instead
-        // (each button keeps its own small padding), and shrink only when the icons would overflow the room along the bar (_maxWidth: the dash's length plus Show Apps').
+        // (each button keeps its own small padding), and shrink only when the icons would overflow the room along the bar
+        // (_maxWidth: the dash's length plus Show Apps').
         inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
             const items = [...this._box.get_children(), this._showAppsIcon]
                 .filter(a => a.child?._delegate?.icon && !a.animatingOut);
@@ -403,8 +404,8 @@ export default class OneBar extends Extension {
             const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
                 .flatMap(a => a.get_preferred_size().slice(2));
             const n = items.length, [padAlong, padCross] = ext._edgeDir[0] ? [buttonH - iconH, buttonW - iconW] : [buttonW - iconW, buttonH - iconH];
-            // (n + 1 shares: one spare icon's length stays free, as it always did.)
-            const along = (this._maxWidth - (n + 1) * padAlong - (n - 1) * this.get_theme_node().get_length('spacing')) / (n + 1);
+            // (n + 1 shares: one spare icon's length stays free.)
+            const along = (this._maxWidth - n * padAlong - (n - 1) * this.get_theme_node().get_length('spacing')) / (n + 1);
             const size = Math.max(12, Math.floor(Math.min(ext._thicknessPx - padCross, along) / uiScale()));
             if (size === this.iconSize)
                 return;
