@@ -1,5 +1,5 @@
 // The bar's look: the vertical 12-hour clock without the figure-space pad, indicators centred across a vertical bar, and the
-// stock panel's overview look; colours and font follow GNOME Settings live (all as the stock panel). The app icons' own look: a
+// stock panel's overview look; colours and font follow GNOME Settings live (all that as the stock panel). The app icons' own look: a
 // soft shadow instead of the theme's opaque tile, and highlights that show on every panel color.
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
@@ -15,6 +15,7 @@ import {harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, setting
 
 // ---- The app icons' look: colors as [r, g, b, a], a and the alphas 0..1.
 const rgba = c => [c.red, c.green, c.blue, c.alpha / 255];
+// The color `c` painted over the opaque color `below`.
 const over = (c, below) => [...[0, 1, 2].map(i => c[i] * c[3] + below[i] * (1 - c[3])), 1];
 const luminance = c => [0.2126, 0.7152, 0.0722].reduce((sum, k, i) => {
     const v = c[i] / 255;
@@ -25,7 +26,7 @@ const contrast = (a, b) => {   // WCAG's contrast ratio, 1 to 21
     return (light + 0.05) / (dark + 0.05);
 };
 const PANELS = ['rgb(97,53,131)', 'rgb(220,138,221)', 'rgb(0,0,0)', 'rgb(255,255,255)', 'rgb(128,128,128)', 'rgb(26,62,114)', 'rgb(38,162,105)',
-    'rgb(246,211,45)', 'rgb(165,29,45)'];
+    'rgb(246,211,45)', 'rgb(165,29,45)', 'rgb(210,165,240)'];   // (the last: the hardest one for the focus ring, with the purple accent)
 // The tile of an app icon with the pseudo-classes `states`: its fill and its ring (null: none).
 async function tile(a, ...states) {
     states.forEach(s => a.add_style_pseudo_class(s));
@@ -35,6 +36,9 @@ async function tile(a, ...states) {
     states.forEach(s => a.remove_style_pseudo_class(s));
     return t;
 }
+// Show Apps as tile() takes an app icon: its pseudo-classes are on the button, its tile is the icon's.
+const showApps = E => ({icon: E._dash._showAppsIcon.icon, add_style_pseudo_class: c => E._dash.showAppsButton.add_style_pseudo_class(c),
+    remove_style_pseudo_class: c => E._dash.showAppsButton.remove_style_pseudo_class(c)});
 // Every theme at hand: GNOME's and (on Ubuntu) Yaru's, each light, dark and high contrast. Put back when the test ends.
 async function eachTheme(fn) {
     const iface = interfaceSettings('color-scheme'), a11y = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.interface'});
@@ -330,8 +334,7 @@ export const run = harness(async () => {
         });
     });
     await test('icons: Show Apps has no tile at rest and the app icons\' highlights, in every theme', async () => {
-        const E = await fresh({position: 'left'}), apps = E._dash.showAppsButton, as = {icon: E._dash._showAppsIcon.icon,
-            add_style_pseudo_class: c => apps.add_style_pseudo_class(c), remove_style_pseudo_class: c => apps.remove_style_pseudo_class(c)};
+        const E = await fresh({position: 'left'}), as = showApps(E);
         await eachTheme(async name => {
             for (const states of [[], ['hover'], ['checked'], ['focus'], ['hover', 'active'], ['focus', 'active']])
                 eq(await tile(as, ...states), await tile(dashIcons()[0], ...states), `${name}: ${states}`);
@@ -341,29 +344,27 @@ export const run = harness(async () => {
     });
     await test('icons: the overview\'s own dash keeps the theme\'s tiles, while One Bar runs and after', async () => {
         await disable();
-        const look = () => Main.overview.dash._box.get_children().map(c => c.child).filter(c => c?.app).map(a => {
+        const tiles = () => Main.overview.dash._box.get_children().map(c => c.child).filter(c => c?.app).map(a => {
             const node = a.icon.get_theme_node();
             return [rgba(node.get_background_color()), a.icon.icon.get_theme_node().lookup_shadow('icon-shadow', false)[0]];
         });
         Main.overview.show();
         await sleep(1000);
-        const stock = look();
+        const stock = tiles();
         ok(stock.length && stock.every(([fill, shadow]) => fill[3] === 1 && !shadow), `the theme's tiles ${JSON.stringify(stock)}`);
         Main.overview.hide();
         await sleep(1000);
         await fresh({position: 'left'});
-        eq(look(), stock, 'while One Bar runs');
+        eq(tiles(), stock, 'while One Bar runs');
         await disable();
-        eq(look(), stock, 'after it');
+        eq(tiles(), stock, 'after it');
     });
     await test('icons: the real pointer and the real Tab key show the highlights, on an app icon and on Show Apps', async () => {
-        const E = await fresh({position: 'left'}), apps = E._dash.showAppsButton;
-        const icons = [[dashIcons()[0], dashIcons()[0]], [apps, {icon: E._dash._showAppsIcon.icon, add_style_pseudo_class: c => apps.add_style_pseudo_class(c),
-            remove_style_pseudo_class: c => apps.remove_style_pseudo_class(c)}]];
-        for (const [button_, a] of icons) {
+        const E = await fresh({position: 'left'});
+        for (const [target, a] of [[dashIcons()[0], dashIcons()[0]], [E._dash.showAppsButton, showApps(E)]]) {
             const rest = await tile(a), forced = [await tile(a, 'hover'), await tile(a, 'hover', 'active'), await tile(a, 'focus')];
-            await move(...centre(button_));
-            ok(button_.hover, 'hovered');
+            await move(...centre(target));
+            ok(target.hover, 'hovered');
             eq(await tile(a), forced[0], 'the hovered tile');
             await button(Clutter.BUTTON_PRIMARY, true);
             eq(await tile(a), forced[1], 'the pressed tile');
@@ -372,9 +373,9 @@ export const run = harness(async () => {
             eq(await tile(a), rest, 'at rest again');
             let presses = 0;
             Main.panel.statusArea.dateMenu.grab_key_focus();
-            for (; global.stage.key_focus !== button_ && presses < 40; presses++)
+            for (; global.stage.key_focus !== target && presses < 40; presses++)
                 await pressKey(Clutter.KEY_Tab);
-            ok(global.stage.key_focus === button_, `Tab reached it in ${presses} presses`);
+            ok(global.stage.key_focus === target, `Tab reached it in ${presses} presses`);
             eq(await tile(a), forced[2], 'the focused tile');
             global.stage.set_key_focus(null);
         }
@@ -386,7 +387,8 @@ export const run = harness(async () => {
         const same = (want, msg) => eq([...new Set(dots().map(bg))], [want], msg);
         const n = dots().length;
         await clientWindow('dots');
-        await sleep(1000);
+        for (let i = 0; i < 100 && dots().length === n; i++)
+            await sleep(100);
         ok(dots().length > n, 'a new app icon');
         same(clock(), 'an app started');
         setPref('text-color', 'rgb(224,27,36)');

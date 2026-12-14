@@ -311,6 +311,7 @@ export const run = harness(async () => {
             await parkPointer();
         });
     }
+    // (a loaded GPU driver shows in the process's memory map; that the pattern finds one here is shown by the second test)
     await test('the picker starts no GPU driver (loading them took most of the time until it showed)', async () => {
         const E = await fresh({position: 'left'});
         choose('Panel color');

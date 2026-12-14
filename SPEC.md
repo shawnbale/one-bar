@@ -74,8 +74,8 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
 * **App icons**: the stock ones, with every entry of their stock menu; reordering by drag works in a vertical bar too.
 * **App icon look**: a soft `icon-shadow` that follows the icon's shape replaces the theme's opaque gray tile, in CSS only and in
   colors that need no knowledge of the panel color. Hover and checked: a light see-through fill with a thin dark edge. Keyboard
-  focus: a 2 px ring in a light tint of the accent color on a dark fill (the dark fill makes it stand out, at least 3:1, on any
-  color). Pressed: a stronger light fill. Show Apps has the same highlights and no shadow. The same in every theme, high contrast
+  focus: a 2 px ring in a light tint of the accent color on a dark fill, which gives it a contrast of at least 3:1 on any opaque
+  panel color. Pressed: a stronger light fill. Show Apps has the same highlights; its own icon gets no shadow. The same in every theme, high contrast
   included; the overview's own dash stays stock.
 * **Show Apps**: opens the app grid (from the window picker too) or closes the overview; its checked state follows
   the overview's own button. The overview's stock dash is hidden while one-bar runs.

@@ -27,8 +27,9 @@
 //   Main.ctrlAltTabManager._items (retargets the "Top Bar" entry's root and proxy to our bar);
 //   statusArea.dateMenu._clock (its WallClock: the stock clock text, put back when the bar turns horizontal; in a vertical bar the
 //     label shows it without the 12-hour figure-space pad);
-//   statusArea.dateMenu._clockDisplay (also its theme color, read for the running dots) / ._minHPadding and its first child (wrapped clock in a vertical bar, its text at most a
-//     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar);
+//   statusArea.dateMenu._clockDisplay / ._minHPadding and its first child (wrapped clock in a vertical bar, its text at most a
+//     quarter of the bar long, a word too wide for the bar broken; an over-long clock text ends in "…", also in a horizontal bar;
+//     the label's theme color, which the running dots take);
 //   statusArea.dateMenu._indicator (the unread dot: in a vertical bar the clock's first child, the row of spacer, text and dot, turns
 //     vertical and the spacer, the child constrained to the dot's size, is hidden; both go back; the clock is re-measured when the
 //     dot shows, hides or gets a new icon texture);
@@ -666,13 +667,13 @@ export default class OneBar extends Extension {
             colored && !this._bar.has_style_pseudo_class('overview') ? cssColor(this._settings.get_string(key)) : '');
         this._bar.style_class = [this._vertical && 'one-bar-vertical', text && 'one-bar-text'].filter(Boolean).join(' ');
         this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;${panel && `background-color: ${panel};`}${text && `color: ${text};`}`;
-        const dot = c => c && `background-color: ${c};`;
-        // The running dots are white in every theme, and showed only on the theme's dark tile, which is gone: with no font color
-        // they take the clock's (the theme's text color, final for the style as set just above; the clock label may be off the stage).
+        const fill = color => color && `background-color: ${color};`;
+        // The running dots are white in every theme and showed only on the theme's dark tile, which is gone: with no font color they
+        // take the clock's, the theme's text color. (A label off the stage, taken away by another extension, has no theme node.)
         const clock = Main.panel.statusArea.dateMenu._clockDisplay;
-        const dots = text || (clock.get_stage() ? cssColor(clock.get_theme_node().get_foreground_color().to_string()) : '');
-        Main.panel.statusArea.activities?.get_first_child()?.get_children().forEach(a => a?._dot && this._stamp(a._dot, dot(text)));
-        this._dash?._box.get_children().forEach(c => c.child?._dot && this._stamp(c.child._dot, dot(dots)));
+        const running = text || (colored && clock.get_stage() ? cssColor(clock.get_theme_node().get_foreground_color().to_string()) : '');
+        Main.panel.statusArea.activities?.get_first_child()?.get_children().forEach(a => a?._dot && this._stamp(a._dot, fill(text)));
+        this._dash?._box.get_children().forEach(c => c.child?._dot && this._stamp(c.child._dot, fill(running)));
     }
 
     // Inline style `css` ('': none) in front of the actor's own. Only what was put there (the first occurrence:
