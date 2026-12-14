@@ -8,7 +8,7 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import {harness, closeMenu, test, ok, eq, defer, fresh, disable, inst, settings, prefs, sleep, move, button, click,
     rclick, parkPointer, centre, rect, workArea, expected, sliver, resizeStrip, visiblePx, pickAt,
     dashIcons, panel, pointAt, clientWindow, resizeCursor, thickness, CURSOR, POSITIONS, uiScale, W, H, pressKey,
-    isVertical, setFavorites, span} from './lib.js';
+    isVertical, setFavorites, span, addFake, fullscreen} from './lib.js';
 
 // The hotspot of the cursor mutter really draws (arrow and resize cursors differ). The drawn cursor follows the
 // actor under the pointer one pointer event late, so the pointer is wiggled onto (x, y) first.
@@ -36,6 +36,29 @@ async function startDrag(E) {
     await button(Clutter.BUTTON_PRIMARY, true);
     await move(...pointAt('bottom', 70), 100);
     ok(E._dragCover && E._thickness() === 70, 'dragging');
+}
+
+// The icon size (logical px) the bar's length allows, from geometry measured on the bar and independent of the extension's formula:
+// the largest size at which every item's button (the apps' padding counted for Show Apps too), the gaps between them and one spare icon
+// (no padding) fit the length of the dash plus Show Apps (a sibling outside the dash). Also the size at which the bar's thickness
+// lets the buttons fit across. `fits` says whether the size is the length's limit (and not the thickness').
+function geometry(pos, E, thicknessPx) {
+    const dash = E._dash, sc = uiScale(), len = a => span(pos, a)[1] - span(pos, a)[0];
+    const cells = [...dash._box.get_children().filter(c => c.child?.app), dash._showAppsIcon];
+    const icon = c => c.child._delegate.icon.icon, n = cells.length;
+    const others = dash._box.get_children().filter(c => c.visible && !c.child?.app);   // (the separator of a running app that is not a favourite)
+    ok(n >= 3 && others.length <= 1, `app icons, Show Apps and at most a separator in the dash (${n}, ${others.length})`);
+    const [first, second] = [span(pos, cells[0]), span(pos, cells[1])], gap = second[0] - first[1];
+    // (Show Apps has no padding of its own, but is counted with the app buttons' padding, as the stable layouts' sizes need.)
+    const pad = len(cells[0]) - len(icon(cells[0])), fixed = n * pad + (n - 1) * gap + others.reduce((sum, c) => sum + len(c), 0);
+    const room = len(dash) + len(dash._showAppsIcon);
+    const total = size => fixed + (n + 1) * size * sc;
+    let along = Math.floor((room - fixed) / (n + 1) / sc);
+    while (total(along + 1) <= room + 0.5) along++;
+    while (total(along) > room + 0.5) along--;
+    const [bw, bh, iw, ih] = [...rect(cells[0].child).slice(2), ...rect(icon(cells[0])).slice(2)];
+    const across = Math.floor((thicknessPx * sc - (isVertical(pos) ? bw - iw : bh - ih)) / sc);
+    return {along, across, size: Math.max(12, Math.min(along, across)), limited: along < across, n, room, gap, fixed};
 }
 
 export const run = harness(async () => {
@@ -265,10 +288,84 @@ export const run = harness(async () => {
                     ok(state().every((icon, i) => icon && icon === textures[i]), `no icon texture is made anew ${msg}`);
                     ok(size < t - 12, `the length limits the icons (${size}) ${msg}`);
                     ok(span(pos, E._dash._box.get_last_child())[1] <= span(pos, E._dash)[1] + 0.5, `the icons fit the dash ${msg}`);
+                    eq(size, geometry(pos, E, t).size, `the size is the largest that fits (items, Show Apps, one spare icon) ${msg}`);
                 }
             } finally {
                 filler.destroy();
             }
         }
+    });
+    // The same at scale factor 2 (sizes are logical px, the geometry physical).
+    await test('icons limited by the bar\'s length are the largest that fit at scale factor 2, and keep their size', async () => {
+        const context = St.ThemeContext.get_for_stage(global.stage);
+        defer(async () => (context.scale_factor = 1, setFavorites(), await sleep(300)));
+        context.scale_factor = 2;
+        for (const [pos, t, n] of [['left', 64, 6], ['right', 48, 10], ['top', 64, 20], ['bottom', 48, 30]]) {
+            setFavorites(n);
+            const E = await fresh({position: pos, thickness: t});
+            eq(uiScale(), 2, 'scale');
+            for (let i = 0; i < 2; i++) {
+                const msg = `${pos} ${t}, ${n} favourites, scale 2, round ${i}`, size = E._dash.iconSize, g = geometry(pos, E, t);
+                let changes = 0;
+                const id = E._dash.connect('icon-size-changed', () => changes++);
+                await sleep(400);
+                E._dash.disconnect(id);
+                ok(g.limited, `the length limits the icons ${msg} (${JSON.stringify(g)})`);
+                eq([changes, E._dash.iconSize, size], [0, g.size, g.size], `size stays, the largest that fits ${msg}`);
+                const filler = new St.Widget({width: isVertical(pos) ? 1 : 3, height: isVertical(pos) ? 3 : 1});
+                Main.panel._rightBox.add_child(filler);   // a different length for the second round
+                defer(() => filler.destroy());
+                await sleep(600);
+            }
+        }
+    });
+    // The size must also follow, then stay still, when the length changes by other means: the favourites, the thickness,
+    // the position, an indicator, a bar hidden under a fullscreen window (its dash gets no new texture meanwhile).
+    await test('the icon size follows the bar\'s length after favourites, thickness, position, indicators and fullscreen, and stays still', async () => {
+        defer(() => setFavorites());
+        setFavorites(12);
+        const E = await fresh({position: 'left', thickness: 96});
+        let limited = 0, pos = 'left';
+        const settle = async what => {
+            await sleep(900);
+            const size = E._dash.iconSize;
+            let changes = 0;
+            const id = E._dash.connect('icon-size-changed', () => changes++);
+            await sleep(500);
+            E._dash.disconnect(id);
+            const g = geometry(pos, E, E._settings.get_int('thickness'));
+            limited += g.limited;
+            eq([changes, E._dash.iconSize, E._dash.iconSize], [0, size, g.size], `${what}: still, and the largest that fits (${JSON.stringify(g)})`);
+            ok(dashIcons().every(i => i._delegate.icon.icon), `${what}: every icon has its texture`);
+        };
+        await settle('start');
+        for (const n of [13, 11, 14, 12]) {
+            setFavorites(n);
+            await settle(`${n} favourites`);
+        }
+        for (const t of [80, 110, 96]) {
+            settings().set_int('thickness', t);
+            await settle(`thickness ${t}`);
+        }
+        const fake = addFake();
+        await settle('an indicator appeared');
+        fake.destroy();
+        await settle('and gone');
+        for (const p of ['bottom', 'right']) {
+            settings().set_string('position', pos = p);
+            await settle(`position ${p}`);
+        }
+        const w = await clientWindow('len');
+        await fullscreen(w, true);
+        eq(E._bar.visible, false, 'hidden under the fullscreen window');
+        setFavorites(14);
+        await sleep(400);
+        setFavorites(10);
+        await sleep(400);
+        setFavorites(13);
+        await sleep(400);
+        await fullscreen(w, false);
+        await settle('13 favourites changed under a fullscreen window');
+        ok(limited >= 8, `the length was what limited the icons in most steps (${limited})`);
     });
 });
