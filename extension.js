@@ -242,11 +242,14 @@ export default class OneBar extends Extension {
             this._on(Main.overview, 'showing', () => (this._bar.add_style_pseudo_class('overview'), this._paint()),
                 'hiding', () => (this._bar.remove_style_pseudo_class('overview'), this._paint()));
             panel.has_style_pseudo_class('overview') && this._bar.add_style_pseudo_class('overview');   // (no undo: the bar is destroyed with its class)
-            // Icons must fit the dash's real length, not the whole monitor.
-            // (vertical bar: the dash then runs along y.)
+            // Icons must fit the room of the dash plus Show Apps (a sibling as large as the icons): that sum does not
+            // depend on the icon size, so the size does not depend on itself. (Vertical bar: it runs along y. Show Apps
+            // comes before the dash, so its allocation is already the new one here.)
             this._on(this._dash._box, 'child-added', () => (this._sizeSeparator(), this._paint()));   // the stock dash creates it icon-tall
-            this._on(this._dash, 'notify::allocation', d =>
-                d.setMaxSize(this._edgeDir[0] ? d.height : d.width, this._thicknessPx));
+            this._on(this._dash, 'notify::allocation', d => {
+                const axis = this._edgeDir[0] ? 'height' : 'width';
+                d.setMaxSize(d[axis] + d._showAppsIcon[axis], this._thicknessPx);
+            });
             // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
             this._on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
             // A wrapped (vertical) clock changes height when its text does (format settings).
@@ -385,7 +388,7 @@ export default class OneBar extends Extension {
             return orig.call(this, source, actor, x, y, ...rest);
         });
         // Stock sizing picks one of the fixed sizes (16 px icons in a 32 px bar): fill the thickness instead
-        // (each button keeps its own small padding), and shrink only when the icons would overflow the dash's length.
+        // (each button keeps its own small padding), and shrink only when the icons would overflow the room along the bar (_maxWidth: the dash's length plus Show Apps').
         inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
             const items = [...this._box.get_children(), this._showAppsIcon]
                 .filter(a => a.child?._delegate?.icon && !a.animatingOut);
@@ -400,7 +403,8 @@ export default class OneBar extends Extension {
             const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
                 .flatMap(a => a.get_preferred_size().slice(2));
             const n = items.length, [padAlong, padCross] = ext._edgeDir[0] ? [buttonH - iconH, buttonW - iconW] : [buttonW - iconW, buttonH - iconH];
-            const along = (this._maxWidth - n * padAlong - (n - 1) * this.get_theme_node().get_length('spacing')) / n;
+            // (n + 1 shares: one spare icon's length stays free, as it always did.)
+            const along = (this._maxWidth - (n + 1) * padAlong - (n - 1) * this.get_theme_node().get_length('spacing')) / (n + 1);
             const size = Math.max(12, Math.floor(Math.min(ext._thicknessPx - padCross, along) / uiScale()));
             if (size === this.iconSize)
                 return;
