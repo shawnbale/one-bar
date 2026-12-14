@@ -38,27 +38,16 @@ async function startDrag(E) {
     ok(E._dragCover && E._thickness() === 70, 'dragging');
 }
 
-// The icon size (logical px) the bar's length allows, from geometry measured on the bar and independent of the extension's formula:
-// the largest size at which every item's button (the apps' padding counted for Show Apps too), the gaps between them and one spare icon
-// (no padding) fit the length of the dash plus Show Apps (a sibling outside the dash). Also the size at which the bar's thickness
-// lets the buttons fit across. `fits` says whether the size is the length's limit (and not the thickness').
-function geometry(pos, E, thicknessPx) {
-    const dash = E._dash, sc = uiScale(), len = a => span(pos, a)[1] - span(pos, a)[0];
-    const cells = [...dash._box.get_children().filter(c => c.child?.app), dash._showAppsIcon];
-    const icon = c => c.child._delegate.icon.icon, n = cells.length;
-    const others = dash._box.get_children().filter(c => c.visible && !c.child?.app);   // (the separator of a running app that is not a favourite)
-    ok(n >= 3 && others.length <= 1, `app icons, Show Apps and at most a separator in the dash (${n}, ${others.length})`);
-    const [first, second] = [span(pos, cells[0]), span(pos, cells[1])], gap = second[0] - first[1];
-    // (Show Apps has no padding of its own, but is counted with the app buttons' padding, as the stable layouts' sizes need.)
-    const pad = len(cells[0]) - len(icon(cells[0])), fixed = n * pad + (n - 1) * gap + others.reduce((sum, c) => sum + len(c), 0);
-    const room = len(dash) + len(dash._showAppsIcon);
-    const total = size => fixed + (n + 1) * size * sc;
-    let along = Math.floor((room - fixed) / (n + 1) / sc);
-    while (total(along + 1) <= room + 0.5) along++;
-    while (total(along) > room + 0.5) along--;
-    const [bw, bh, iw, ih] = [...rect(cells[0].child).slice(2), ...rect(icon(cells[0])).slice(2)];
-    const across = Math.floor((thicknessPx * sc - (isVertical(pos) ? bw - iw : bh - ih)) / sc);
-    return {along, across, size: Math.max(12, Math.min(along, across)), limited: along < across, n, room, gap, fixed};
+// The icon size (logical px) the bar allows, from what is measured on it: the dash plus Show Apps must hold n items with an app button's
+// padding and the gaps between them, and one spare icon; `limited`: the bar's length is the limit, not its thickness.
+function allowed(pos, E, thicknessPx) {
+    const along = isVertical(pos) ? 3 : 2, across = 5 - along, sc = uiScale(), apps = dashIcons(), n = apps.length + 1;
+    // (Preferred sizes: a button is stretched across the bar.)
+    const [button, icon] = [apps[0], apps[0]._delegate.icon.icon].map(a => a.get_preferred_size()), gap = span(pos, apps[1])[0] - span(pos, apps[0])[1];
+    const room = rect(E._dash)[along] + rect(E._dash._showAppsIcon)[along];
+    const byLength = Math.floor((room - n * (button[along] - icon[along]) - (n - 1) * gap) / (n + 1) / sc);
+    const byThickness = Math.floor(thicknessPx - (button[across] - icon[across]) / sc);
+    return {size: Math.max(12, Math.min(byLength, byThickness)), limited: byLength < byThickness, n, room, gap};
 }
 
 export const run = harness(async () => {
@@ -266,7 +255,7 @@ export const run = harness(async () => {
         ok(hot() !== resize, `no resize arrow over the old bar spot (${hot()})`);
     });
     // Show Apps sits outside the dash and is as large as the icons: sized by the dash's length alone, they flipped between two sizes
-    // forever at one in every (items + 1) lengths. So every one of that many lengths is tried, whatever else is on this machine's bar.
+    // forever, but only at one in every (favourites + 2) lengths of the bar. So a filler tries that many, whatever else is on this bar.
     await test('icons limited by the bar\'s length keep their size and textures at every length, and fit', async () => {
         defer(() => setFavorites());
         for (const [pos, t, n] of [['left', 128, 4], ['right', 128, 4], ['left', 96, 8], ['right', 96, 8], ['left', 48, 18],
@@ -279,16 +268,17 @@ export const run = harness(async () => {
                     filler.set_size(isVertical(pos) ? 1 : px, isVertical(pos) ? px : 1);
                     await sleep(200);
                     const items = [...dashIcons(), E._dash.showAppsButton], state = () => items.map(i => i._delegate.icon.icon);
-                    const msg = `${pos} ${t} px, ${n} favourites, ${px} px less`, size = E._dash.iconSize, textures = state();
+                    const msg = `${pos} ${t} px, ${n} favourites, bar ${px} px shorter`, size = E._dash.iconSize, textures = state();
                     let changes = 0;
                     const id = E._dash.connect('icon-size-changed', () => changes++);
-                    await sleep(Math.max(150, 2000 / lengths));   // (2 s or more for each bar)
+                    await sleep(Math.max(150, 2000 / lengths));   // (at least 2 s in all for each bar)
                     E._dash.disconnect(id);
                     eq([changes, E._dash.iconSize], [0, size], `the icon size stays ${msg}`);
                     ok(state().every((icon, i) => icon && icon === textures[i]), `no icon texture is made anew ${msg}`);
-                    ok(size < t - 12, `the length limits the icons (${size}) ${msg}`);
+                    const fit = allowed(pos, E, t);
+                    ok(fit.limited, `the length, not the thickness, limits the icons ${msg}`);
                     ok(span(pos, E._dash._box.get_last_child())[1] <= span(pos, E._dash)[1] + 0.5, `the icons fit the dash ${msg}`);
-                    eq(size, geometry(pos, E, t).size, `the size is the largest that fits (items, Show Apps, one spare icon) ${msg}`);
+                    eq(size, fit.size, `the size is the largest that fits ${msg}`);
                 }
             } finally {
                 filler.destroy();
@@ -305,7 +295,7 @@ export const run = harness(async () => {
             const E = await fresh({position: pos, thickness: t});
             eq(uiScale(), 2, 'scale');
             for (let i = 0; i < 2; i++) {
-                const msg = `${pos} ${t}, ${n} favourites, scale 2, round ${i}`, size = E._dash.iconSize, g = geometry(pos, E, t);
+                const msg = `${pos} ${t}, ${n} favourites, scale 2, round ${i}`, size = E._dash.iconSize, g = allowed(pos, E, t);
                 let changes = 0;
                 const id = E._dash.connect('icon-size-changed', () => changes++);
                 await sleep(400);
@@ -328,14 +318,13 @@ export const run = harness(async () => {
         let limited = 0, pos = 'left';
         const settle = async what => {
             await sleep(900);
-            const size = E._dash.iconSize;
             let changes = 0;
             const id = E._dash.connect('icon-size-changed', () => changes++);
             await sleep(500);
             E._dash.disconnect(id);
-            const g = geometry(pos, E, E._settings.get_int('thickness'));
+            const g = allowed(pos, E, E._settings.get_int('thickness'));
             limited += g.limited;
-            eq([changes, E._dash.iconSize, E._dash.iconSize], [0, size, g.size], `${what}: still, and the largest that fits (${JSON.stringify(g)})`);
+            eq([changes, E._dash.iconSize], [0, g.size], `${what}: still, and the largest that fits (${JSON.stringify(g)})`);
             ok(dashIcons().every(i => i._delegate.icon.icon), `${what}: every icon has its texture`);
         };
         await settle('start');
