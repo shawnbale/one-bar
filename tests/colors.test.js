@@ -331,7 +331,7 @@ export const run = harness(async () => {
         const w = await picker('Panel color');
         ok(w, 'it opened');
         const maps = new TextDecoder().decode(GLib.file_get_contents(`/proc/${id}/maps`)[1]);
-        ok(maps.includes('libEGL'), 'it draws as the user chose (with the GPU)');
+        ok(/lib(vulkan_|nvidia|gallium)/.test(maps), 'it draws as the user chose (with the GPU)');
         await clickIn(w, ...SWATCH);
         await clickIn(w, ...SELECT);
         ok(await gone(), 'closed');

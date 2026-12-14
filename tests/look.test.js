@@ -307,7 +307,7 @@ export const run = harness(async () => {
                     ok(best >= 3, `${name}, ${accent} on ${css}: contrast ${best}`);
                 }
             }
-            for (const more of ['hover', 'active'])
+            for (const more of ['hover', 'active', 'checked'])
                 eq((await tile(dashIcons()[0], 'focus', more)).ring?.width, 2, `${name}: the ring stays with ${more}`);
         });
     });
@@ -405,6 +405,7 @@ export const run = harness(async () => {
             seen.push(clock());
         }
         ok(seen[0] !== seen[1], `the color followed the style ${seen}`);
+        eq(Main.panel.statusArea.activities.get_first_child().get_children().map(d => d._dot.style ?? null).filter(Boolean), [], 'the workspace dots keep the theme\'s');
         dots()[0].style = 'margin-left: 1px;';   // another extension's own
         setPref('text-color', 'rgb(26,95,180)');
         await sleep(300);
@@ -429,6 +430,7 @@ export const run = harness(async () => {
             const parent = label.get_parent(), at = parent.get_children().indexOf(label);
             parent.remove_child(label);   // (another extension took it off the stage)
             E._paint();
+            eq(E._dash._box.get_children().map(c => c.child?._dot?.style ?? null).filter(Boolean), [], 'no color to take: the dots are as the theme has them');
             parent.insert_child_at_index(label, at);
             E._paint();
             eq(dots(), [clock()], 'the clock back');
