@@ -1,8 +1,9 @@
 # one-bar — specification
 
-What one-bar is required to do and the design decisions behind it, for GNOME Shell 50 and 51. The headers of
-`extension.js` and `widgets.js` list every private Shell internal used; `README.md` covers installation, what the
-extension touches, and the tests. If this file disagrees with the code headers or README.md, they win.
+What one-bar is required to do and the design decisions behind it, for GNOME Shell 50 and 51. `docs/INTERNALS.md`
+lists every private Shell internal used and what the extension touches; `docs/INSTALL.md` covers installing from source,
+`docs/USAGE.md` how each feature behaves, `docs/TESTING.md` the tests, and `README.md` the overview. If this file
+disagrees with the code or those documents, they win.
 
 one-bar merges the top panel and the dock into a single bar that can sit on any screen edge (top, bottom, left,
 right). Nothing else.
@@ -18,13 +19,16 @@ right-click menu.
 
 | File | Purpose |
 |---|---|
-| `metadata.json` | uuid `one-bar@user.local`, `shell-version: ["50", "51"]`, `settings-schema: "org.gnome.shell.extensions.one-bar"` |
+| `metadata.json` | uuid `one-bar@shawnbale.github.io`, `shell-version: ["50", "51"]`, `settings-schema: "org.gnome.shell.extensions.one-bar"` |
 | `schemas/org.gnome.shell.extensions.one-bar.gschema.xml` | the keys below; compile with `glib-compile-schemas schemas/`, again after every update |
 | `extension.js` | lifecycle and the bar itself |
 | `widgets.js` | `OverflowTray`, `ClockBubble`, `reparent` |
 | `color-picker.js` | GTK's color dialog, run as a separate `gjs` process |
 | `stylesheet.css` | only what the theme does not already do |
-| `tests/` | the suite, its runner (`run.sh`) and the GNOME 51 VMs (`vm.sh`); see README.md |
+| `tests/` | the suite, its runner (`run.sh`) and the GNOME 51 VMs (`vm.sh`); see docs/TESTING.md |
+| `pack.sh` | builds the zip for extensions.gnome.org (`pack.sh [OUT_DIR]`); see docs/INSTALL.md |
+| `docs/` | `INSTALL.md` (from source), `USAGE.md` (feature behaviour), `TESTING.md`, `INTERNALS.md` (what it touches) |
+| `README.md` | what it is, how to install it from extensions.gnome.org, how it is built, the tests in brief |
 
 ### Settings schema keys
 
