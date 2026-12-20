@@ -54,11 +54,11 @@ export const run = harness(async () => {
     await test('pack.sh fails, and says so, when a file it lists is missing', async () => {
         const tmp = GLib.dir_make_tmp('onebar-nopack-XXXXXX');
         defer(() => execute(['rm', '-rf', tmp]));
-        const files = 'pack.sh metadata.json extension.js stylesheet.css LICENSE color-picker.js schemas';
+        const files = 'pack.sh metadata.json extension.js stylesheet.css LICENSE picker schemas';
         await execute(['bash', '-c', `mkdir "$2/tree" && cd "$1" && cp -r ${files} "$2/tree"`, 'copy', ext().path, tmp]);
         const [success, output] = await spawn(['bash', `${tmp}/tree/pack.sh`, `${tmp}/out`]);
-        ok(!success, 'pack.sh fails without widgets.js');
-        ok(output.includes('widgets.js'), `it names the file: ${output}`);
+        ok(!success, 'pack.sh fails without the shell directory');
+        ok(output.includes('shell'), `it names the file: ${output}`);
         ok(!GLib.file_test(`${tmp}/out/${UUID}.shell-extension.zip`, GLib.FileTest.EXISTS), 'it builds no zip');
     });
 
@@ -86,7 +86,7 @@ export const run = harness(async () => {
         const out = `${tmp}/with space/not yet/there`;
         await execute(['bash', '-c', 'cd / && bash "$1/pack.sh" "$2"', 'x', copy, out]);
         const reference = await names(`${out}/${zip}`);
-        ok(reference.includes('LICENSE') && reference.includes('widgets.js') && reference.includes('color-picker.js'), `${reference}`);
+        ok(reference.includes('LICENSE') && reference.includes('shell/actors.js') && reference.includes('picker/color-picker.js'), `${reference}`);
         // The same from the repository itself, with a relative output directory.
         await execute(['bash', '-c', 'cd "$1" && bash ./pack.sh ../rel-out', 'x', copy]);
         eq(await names(`${tmp}/rel-out/${zip}`), reference, 'same contents from the repository with a relative directory');

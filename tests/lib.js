@@ -161,7 +161,9 @@ export const inst = () => ext().stateObj;
 export const panel = () => Main.panel;
 export const monitor = () => Main.layoutManager.primaryMonitor;
 export const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
-export const widgets = () => import(ext().dir.get_child('widgets.js').get_uri());
+const module = file => import(ext().dir.get_child(file).get_uri());
+// The classes of the optional widgets: {OverflowTray, ClockBubble}.
+export const widgets = async () => ({...await module('shell/overflowTray.js'), ...await module('shell/clockBubble.js')});
 export const side = n => St.Side[n.toUpperCase()];
 
 export async function enable() {

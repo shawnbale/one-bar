@@ -16,7 +16,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
-import {ClockBubble, OverflowTray, reparent} from './widgets.js';
+import {reparent, uiScale} from './shell/actors.js';
+import {ClockBubble} from './shell/clockBubble.js';
+import {OverflowTray} from './shell/overflowTray.js';
 
 // edge name -> (dx, dy), the unit vector from the screen centre toward that edge.
 const EDGES = {top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0]};
@@ -31,7 +33,6 @@ const cssColor = s => {
     return ok ? `rgba(${c.red},${c.green},${c.blue},${c.alpha / 255})` : '';
 };
 const COLORS = {'panel-color': 'Panel color', 'text-color': 'Font/system icons color'};   // setting -> menu text and picker title
-const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 
 // The stock menu toggles itself on Return, Space and the arrow facing away from the edge pressed on its source actor (50: a
 // key-press-event handler, 51: a KeyController). It should do so only with the bar itself focused: a focused button under it that
@@ -425,7 +426,7 @@ export default class OneBar extends Extension {
         const theme = panel ? bar.get_theme_node().get_background_color()
             : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
         inOverview && bar.add_style_pseudo_class('overview');
-        const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/color-picker.js`, title, panel ? 'alpha' : '',
+        const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/picker/color-picker.js`, title, panel ? 'alpha' : '',
             cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
         picker.communicate_utf8_async(null, null, (_picker, res) => {
             const color = cssColor(picker.communicate_utf8_finish(res)[1].trim());

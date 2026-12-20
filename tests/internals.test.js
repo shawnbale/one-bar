@@ -169,7 +169,7 @@ export const run = harness(async () => {
         // dot-directories such as .git or .claude are skipped).
         const files = filesIn(Gio.File.new_for_path(ext().path), dir => dir.startsWith('.') || dir === 'tests')
             .filter(f => f.endsWith('.js'));
-        ok(files.includes('extension.js') && files.includes('widgets.js'), `the sources are found: ${files}`);
+        ok(files.includes('extension.js') && files.includes('shell/overflowTray.js'), `the sources are found: ${files}`);
         for (const f of files) {
             const [, bytes] = Gio.File.new_for_path(`${ext().path}/${f}`).load_contents(null);
             const code = new TextDecoder().decode(bytes).split('\n').filter(l => !l.trim().startsWith('//'));
