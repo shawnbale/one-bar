@@ -19,10 +19,10 @@ To install from source instead, see [docs/INSTALL.md](docs/INSTALL.md).
 ## How it is built
 
 AI coding agents (Claude) write and review the code. The maintainer directs them and decides what ships. Every change
-goes through a preparation step and then four steps, except trivial ones (a constant, a string, documentation), which
-still need a failing test where one is possible and the full suite. The security and stability checks are a large part
-of the process. The agents and the reviews run outside this repository; what can be checked here are the tests and
-[docs/TESTING.md](docs/TESTING.md).
+goes through a preparation step and then four steps, except trivial ones. Those still need a failing test where one is
+possible, and then the full suite for a changed constant, or only the tests that cover it for a change to the
+documentation, a name or a comment. The security and stability checks are a large part of the process. The agents and
+the reviews run outside this repository; what can be checked here are the tests and [docs/TESTING.md](docs/TESTING.md).
 
 The preparation comes first: the full test suite runs, so a change starts from a known state, then a design is written
 down, and tests that fail without the change are written before the change.
