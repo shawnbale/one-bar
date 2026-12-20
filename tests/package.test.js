@@ -87,6 +87,9 @@ export const run = harness(async () => {
         // The same from the repository itself, with a relative output directory.
         await execute(['bash', '-c', 'cd "$1" && bash ./pack.sh ../rel-out', 'x', copy]);
         eq(await names(`${tmp}/rel-out/${zip}`), reference, 'same contents from the repository with a relative directory');
+        // A relative directory is relative to where it is run, not to the repository.
+        await execute(['bash', '-c', 'cd "$1" && bash copy/pack.sh other/out', 'x', tmp]);
+        eq(await names(`${tmp}/other/out/${zip}`), reference, 'same contents with a relative directory from elsewhere');
     });
 
     await test('every file a packaged script imports or runs is in the package', async () => {
