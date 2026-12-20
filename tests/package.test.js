@@ -43,7 +43,9 @@ async function installedPackage() {
     const tmp = GLib.dir_make_tmp('onebar-pack-XXXXXX');
     defer(() => execute(['rm', '-rf', tmp]));
     await execute(['bash', `${ext().path}/pack.sh`, tmp]);
-    await execute(['gnome-extensions', 'install', '--force', `${tmp}/${UUID}.shell-extension.zip`], {XDG_DATA_HOME: `${tmp}/data`});
+    await execute(['gnome-extensions', 'install', '--force', `${tmp}/${UUID}.shell-extension.zip`],
+        // (It unpacks into the cache directory and renames from there: that fails across file systems.)
+        {XDG_DATA_HOME: `${tmp}/data`, XDG_CACHE_HOME: `${tmp}/cache`});
     return Gio.File.new_for_path(`${tmp}/data/gnome-shell/extensions/${UUID}`);
 }
 

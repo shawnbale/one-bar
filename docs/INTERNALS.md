@@ -82,7 +82,7 @@ Each entry says what One Bar does with it. Anything not marked as set is only re
   quick settings' container, or first if another extension moved that out of the right box.
 - Every `statusArea` button's first child: its `x_align` is `FILL` (the stock value) and becomes `CENTER` in a vertical
   bar, so each indicator's glyph is centred, and goes back. Any other value, and the clock's and Activities' children,
-  are left alone. The child we centred carries a JS property `_oneBarCentred`, so a `CENTER` of its own stays.
+  are left alone. The child we centred carries a JS property `_oneBarCentred` (deleted when it goes back), so a `CENTER` of its own stays.
 - `<indicator>.menu._boxPointer` and `Main.panel.menuManager.activeMenu`: the popup arrow side, and open menus (auto-hide
   holds while one is open).
 
@@ -103,7 +103,7 @@ Each entry says what One Bar does with it. Anything not marked as set is only re
 
 - `statusArea.activities`' first child (the workspace dots): its orientation, and each child's `_dot`. The dot's
   background takes the font color as an inline style put in front of its own, remembered in a JS property
-  `_oneBarStyle`. That property stays, empty, after `disable()`. It is skipped if another extension removed the dot.
+  `_oneBarStyle`, deleted when the style is taken out again. It is skipped if another extension removed the dot.
 
 ### Quick settings (`statusArea.quickSettings`)
 
