@@ -9,10 +9,12 @@ import Gio from 'gi://Gio';
 import Shell from 'gi://Shell';
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 
-import {harness, test, ok, eq, near, defer, UUID, ext, expected, workArea, fresh, disable, inst, settings, setFavorites, sleep, rect,
-    side, snapshot, same, uiScale, addFake, panel, span, isVertical, W, H, POSITIONS, setPrefs, move, button, centre,
-    dashIcons, enable, visiblePx, clientWindow, fullscreen, resizeStrip, pointAt, prefs, setPref,
-    clock, label, lines, clearOfTick} from './lib.js';
+import {
+    harness, test, ok, eq, near, defer, UUID, ext, expected, workArea, fresh, disable, inst, settings, setFavorites, sleep,
+    rect, side, snapshot, same, uiScale, addFake, panel, span, isVertical, W, H, POSITIONS, setPrefs, move, button, centre,
+    dashIcons, enable, visiblePx, clientWindow, fullscreen, resizeStrip, pointAt, prefs, setPref, clock, label, lines,
+    clearOfTick, barActor, ourDash, overflowTray, dragCover, slidOut, logicalThickness, applySettings
+} from './lib.js';
 
 const P = panel;
 const overlap = (a, b) => a[0] < b[0] + b[2] - 1 && b[0] < a[0] + a[2] - 1 && a[1] < b[1] + b[3] - 1 && b[1] < a[1] + a[3] - 1;
@@ -33,22 +35,23 @@ export const run = harness(async () => {
         for (const pos of POSITIONS) {
             await fresh({position: pos});
             await sleep(400);
-            stock[pos] = inst()._dash.iconSize;
+            stock[pos] = ourDash().iconSize;
         }
         setFavorites(30);
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos}), items = E._dash._box.get_children();
+            await fresh({position: pos});
+            const items = ourDash()._box.get_children();
             await sleep(800);
             ok(items.length >= 30, `dash holds all favourites (${items.length})`);
-            const [, dashEnd] = span(pos, E._dash), [centreStart] = span(pos, P()._centerBox), leftEnd = span(pos, P()._leftBox)[1];
+            const [, dashEnd] = span(pos, ourDash()), [centreStart] = span(pos, P()._centerBox), leftEnd = span(pos, P()._leftBox)[1];
             ok(centreStart >= dashEnd - 1, `dash ends before the clock ${pos}: ${dashEnd} vs ${centreStart}`);
             for (const item of items) {
                 const [start, end] = span(pos, item);
                 ok(start >= leftEnd - 1 && end <= centreStart + 1, `icon within [${leftEnd}, ${centreStart}] ${pos}: ${start}..${end}`);
             }
-            ok(E._dash.iconSize >= 12, `icons shrank to fit, no smaller than the 12 px floor (${E._dash.iconSize}) ${pos}`);
+            ok(ourDash().iconSize >= 12, `icons shrank to fit, no smaller than the 12 px floor (${ourDash().iconSize}) ${pos}`);
             if (isVertical(pos))
-                ok(E._dash.iconSize < stock[pos], `icons shrank below the default ${stock[pos]}: ${E._dash.iconSize} ${pos}`);
+                ok(ourDash().iconSize < stock[pos], `icons shrank below the default ${stock[pos]}: ${ourDash().iconSize} ${pos}`);
             for (const [name, a] of [['clock', P().statusArea.dateMenu], ['quick settings', P().statusArea.quickSettings]]) {
                 const r = rect(a);
                 ok(r[0] >= 0 && r[1] >= 0 && r[0] + r[2] <= W && r[1] + r[3] <= H, `${name} fully on-screen ${pos}: ${r}`);
@@ -59,14 +62,14 @@ export const run = harness(async () => {
     });
     await test('dash icons keep fitting when favourites go 2 -> 30 -> 8 and the bar moves', async () => {
         defer(() => setFavorites());
-        const E = await fresh({position: 'bottom'});
+        await fresh({position: 'bottom'});
         for (const [n, pos] of [[30, 'bottom'], [30, 'left'], [8, 'left'], [30, 'top'], [8, 'right'], [2, 'bottom']]) {
             setFavorites(n);
             settings().set_string('position', pos);
             await sleep(900);
-            const [, dashEnd] = span(pos, E._dash), [centreStart] = span(pos, P()._centerBox);
+            const [, dashEnd] = span(pos, ourDash()), [centreStart] = span(pos, P()._centerBox);
             ok(centreStart >= dashEnd - 1, `${n} favourites at ${pos}: dash end ${dashEnd} vs clock ${centreStart}`);
-            const last = E._dash._box.get_children().at(-1);
+            const last = ourDash()._box.get_children().at(-1);
             ok(span(pos, last)[1] <= centreStart + 1, `last icon ends before the clock (${n}, ${pos})`);
         }
     });
@@ -102,8 +105,8 @@ export const run = harness(async () => {
     });
     await test('Ctrl+Alt+Tab "Top Bar" targets our bar, and the panel again after disable', async () => {
         const topBar = () => Main.ctrlAltTabManager._items.find(i => i.name === 'Top Bar');
-        const E = await fresh();
-        ok(topBar().root === E._bar, 'retargeted to the bar');
+        await fresh();
+        ok(topBar().root === barActor(), 'retargeted to the bar');
         await disable();
         ok(topBar().root === P(), 'restored to the panel');
         const E2 = await fresh({position: 'left'});
@@ -122,7 +125,8 @@ export const run = harness(async () => {
     });
 
     await test('a scale-factor change re-applies the geometry', async () => {
-        const E = await fresh({position: 'left'}), context = St.ThemeContext.get_for_stage(global.stage);
+        await fresh({position: 'left'});
+        const context = St.ThemeContext.get_for_stage(global.stage);
         defer(async () => {
             context.scale_factor = 1;
             await sleep(300);
@@ -130,17 +134,17 @@ export const run = harness(async () => {
         context.scale_factor = 2;
         await sleep(500);
         eq(uiScale(), 2);
-        near(rect(E._bar)[2], 96, 0.5, 'bar is twice as thick');
-        eq(E._dash._maxHeight, 96, 'icon budget scaled too');
+        near(rect(barActor())[2], 96, 0.5, 'bar is twice as thick');
+        eq(ourDash()._maxHeight, 96, 'icon budget scaled too');
         context.scale_factor = 1;
         await sleep(500);
-        near(rect(E._bar)[2], 48, 0.5, 'and back');
+        near(rect(barActor())[2], 48, 0.5, 'and back');
     });
 
     await test('tray popup content stacks vertically beside a left/right bar and horizontally for top/bottom', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos});
-            eq(E._tray._content.orientation, isVertical(pos) ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
+            await fresh({position: pos});
+            eq(overflowTray()._content.orientation, isVertical(pos) ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
                 `tray content orientation ${pos}`);
         }
     });
@@ -238,7 +242,7 @@ export const run = harness(async () => {
         defer(() => iface.reset('clock-show-weekday'));
         await fresh({position: 'left'});
         const clock = P().statusArea.dateMenu;
-        const need = () => clock.get_first_child().get_preferred_height(inst()._bar.width - 2 * clock._minHPadding)[1];
+        const need = () => clock.get_first_child().get_preferred_height(barActor().width - 2 * clock._minHPadding)[1];
         iface.set_boolean('clock-show-weekday', true);
         await sleep(700);
         near(clock.height, need(), 0.5, 'clock height follows its text');
@@ -273,14 +277,14 @@ export const run = harness(async () => {
     });
     await test('monitors-changed with no primary monitor leaves the bar alone and does not throw', async () => {
         await fresh({position: 'bottom'});
-        const lm = Main.layoutManager, real = lm.primaryMonitor, before = rect(inst()._bar);
+        const lm = Main.layoutManager, real = lm.primaryMonitor, before = rect(barActor());
         const restore = () => Object.defineProperty(lm, 'primaryMonitor', {value: real, writable: true, configurable: true});
         Object.defineProperty(lm, 'primaryMonitor', {get: () => null, configurable: true});
         defer(restore);
-        inst()._apply();   // what the monitors-changed handler calls
+        applySettings();   // what the monitors-changed handler calls
         restore();
-        eq(rect(inst()._bar), before, 'bar geometry unchanged');
-        ok(inst()._bar.get_parent(), 'bar still on the stage');
+        eq(rect(barActor()), before, 'bar geometry unchanged');
+        ok(barActor().get_parent(), 'bar still on the stage');
     });
     await test('login: quick-settings indicators created after enable() still hold an auto-hidden bar', async () => {
         // At login GNOME builds these asynchronously, so they can be missing when the extension enables.
@@ -297,7 +301,7 @@ export const run = harness(async () => {
         await enable();
         await move(960, 540, 50);
         await sleep(1200);
-        ok(inst()._slidOut, 'enabled and hidden');
+        ok(slidOut(), 'enabled and hidden');
         names.forEach((n, i) => (qs[n] = late[i]));
         qs._indicators.insert_child_at_index(late[0], index);
         late[0].show();
@@ -314,18 +318,19 @@ export const run = harness(async () => {
         iface.set_string('icon-theme', 'Yaru-dark');
         new Gio.Settings({schema_id: 'org.gnome.shell'}).set_strv('favorite-apps', ['org.gnome.Settings.desktop', 'org.gnome.Nautilus.desktop']);
         for (const [pos, t] of [['bottom', 32], ['bottom', 48], ['bottom', 96], ['left', 32], ['right', 48]]) {
-            const E = await fresh({position: pos, thickness: t});
+            await fresh({position: pos, thickness: t});
             await sleep(500);
             const button = rect(dashIcons()[0])[isVertical(pos) ? 2 : 3];
-            ok(E._dash.iconSize >= t - 16 && E._dash.iconSize < t, `icon ${E._dash.iconSize} px fills ${t} px ${pos}`);
+            ok(ourDash().iconSize >= t - 16 && ourDash().iconSize < t, `icon ${ourDash().iconSize} px fills ${t} px ${pos}`);
             near(button, t * uiScale(), 1, `button spans the bar ${pos}`);
-            ok(E._dash.iconSize >= 20 || t < 32, `Settings icon is not the 16 px Yaru ring ${pos}`);
+            ok(ourDash().iconSize >= 20 || t < 32, `Settings icon is not the 16 px Yaru ring ${pos}`);
         }
     });
 
     await test('32 px and 48 px vertical bars: the clock text, the workspace dots and the Activities pill stay inside the bar', async () => {
         for (const [pos, t] of [['right', 32], ['left', 32], ['right', 48], ['left', 48]]) {
-            const E = await fresh({position: pos, thickness: t}), [bx, , bw] = rect(E._bar);
+            await fresh({position: pos, thickness: t});
+            const [bx, , bw] = rect(barActor());
             await sleep(500);
             const inside = a => rect(a)[0] >= bx - 0.5 && rect(a)[0] + rect(a)[2] <= bx + bw + 0.5;
             const label = P().statusArea.dateMenu._clockDisplay;
@@ -341,10 +346,10 @@ export const run = harness(async () => {
     await test('vertical bar: the dash separator is a thin horizontal rule, a horizontal bar keeps the icon-tall one', async () => {
         setFavorites(2);
         for (const [pos, vertical] of [['right', true], ['bottom', false]]) {
-            const E = await fresh({position: pos});
+            await fresh({position: pos});
             await clientWindow();
             await sleep(1500);
-            const sep = E._dash._separator;
+            const sep = ourDash()._separator;
             ok(sep, `separator exists (a running app that is not a favourite) ${pos}`);
             const [, , w, h] = rect(sep);
             ok(vertical ? h <= 2 && w > 20 : w <= 2 && h > 20, `separator ${w}x${h} ${pos}`);
@@ -355,28 +360,28 @@ export const run = harness(async () => {
     await test('too many icons are clipped to the dash: they do not paint over the clock', async () => {
         setFavorites(60);
         defer(() => setFavorites());
-        const E = await fresh({position: 'right', thickness: 48});
+        await fresh({position: 'right', thickness: 48});
         await sleep(1000);
-        ok(E._dash.clip_to_allocation, 'dash clips');
-        const [, y, , h] = rect(E._dash), last = dashIcons().at(-1);
+        ok(ourDash().clip_to_allocation, 'dash clips');
+        const [, y, , h] = rect(ourDash()), last = dashIcons().at(-1);
         ok(rect(last)[1] + rect(last)[3] > y + h, 'the icons really overflow here');
-        ok(rect(E._dash)[1] + h <= rect(P().statusArea.dateMenu)[1] + 1, 'the dash ends where the clock starts');
+        ok(rect(ourDash())[1] + h <= rect(P().statusArea.dateMenu)[1] + 1, 'the dash ends where the clock starts');
         await disable();
     });
 
     await test('edge drag: the release of another button does not end a left-button drag', async () => {
-        const E = await fresh({position: 'bottom', thickness: 48});
+        await fresh({position: 'bottom', thickness: 48});
         await move(...resizeStrip('bottom'), 100);
         defer(() => button(Clutter.BUTTON_PRIMARY, false));
         await button(Clutter.BUTTON_PRIMARY, true);
         await move(...pointAt('bottom', 70), 80);
         await button(Clutter.BUTTON_SECONDARY, true);
         await button(Clutter.BUTTON_SECONDARY, false);
-        ok(E._dragCover, 'still dragging');
+        ok(dragCover(), 'still dragging');
         await move(...pointAt('bottom', 90), 80);
-        eq(E._thickness(), 90, 'still resizing');
+        eq(logicalThickness(), 90, 'still resizing');
         await button(Clutter.BUTTON_PRIMARY, false);
-        ok(!E._dragCover, 'the left release ends it');
+        ok(!dragCover(), 'the left release ends it');
         eq(prefs().get_int('thickness'), 90, 'stored');
     });
 
@@ -404,28 +409,28 @@ export const run = harness(async () => {
         defer(() => setFavorites());
         const ids = setFavorites(3);
         await sleep(300);
-        const E = await fresh({position: 'bottom'});
+        await fresh({position: 'bottom'});
         let t = 60;
-        for (; t <= 100 && E._dash.iconSize !== 64; t++) {
+        for (; t <= 100 && ourDash().iconSize !== 64; t++) {
             settings().set_int('thickness', t);
             await sleep(150);
         }
-        eq(E._dash.iconSize, 64, `icon size 64 (thickness ${t})`);
+        eq(ourDash().iconSize, 64, `icon size 64 (thickness ${t})`);
         const extra = Shell.AppSystem.get_default().get_installed().filter(a => a.should_show())
             .map(a => a.get_id()).sort().find(id => !ids.includes(id));
-        E._bar.hide();   // what trackFullscreen does under a fullscreen window
-        defer(() => E._bar.show());
+        barActor().hide();   // what trackFullscreen does under a fullscreen window
+        defer(() => barActor().show());
         AppFavorites.getAppFavorites().addFavoriteAtPos(extra, 0);
         await sleep(300);
         let error = '';
         try {
-            E._dash._redisplay();
+            ourDash()._redisplay();
         } catch (e) {
             error = e.message;
         }
-        E._bar.show();
+        barActor().show();
         await sleep(800);
-        const first = E._dash._box.get_children()[0];
+        const first = ourDash()._box.get_children()[0];
         eq(first.child?.app?.get_id(), extra, 'the new favourite is first');
         eq([first.scale_x, first.opacity, error], [1, 255, ''], 'and shown (scale, opacity, error)');
     });
@@ -433,19 +438,19 @@ export const run = harness(async () => {
         defer(() => setFavorites());
         setFavorites(6);
         await sleep(300);
-        const E = await fresh({position: 'left'});
+        await fresh({position: 'left'});
         await sleep(500);
         const src = dashIcons().at(-1);
         const slotAtTop = async dir => {
-            E._dash.text_direction = dir;
-            const [, by] = E._dash._box.get_transformed_position(), [, dy] = E._dash.get_transformed_position();
-            E._dash.handleDragOver(src, E._dash, 10, by - dy + 5, 0);
-            const pos = E._dash._dragPlaceholderPos;
-            E._dash._clearDragPlaceholder();
+            ourDash().text_direction = dir;
+            const [, by] = ourDash()._box.get_transformed_position(), [, dy] = ourDash().get_transformed_position();
+            ourDash().handleDragOver(src, ourDash(), 10, by - dy + 5, 0);
+            const pos = ourDash()._dragPlaceholderPos;
+            ourDash()._clearDragPlaceholder();
             await sleep(800);   // the placeholder animates out; handleDragOver ignores the pointer meanwhile
             return pos;
         };
-        defer(() => (E._dash.text_direction = Clutter.get_default_text_direction()));
+        defer(() => (ourDash().text_direction = Clutter.get_default_text_direction()));
         eq([await slotAtTop(Clutter.TextDirection.LTR), await slotAtTop(Clutter.TextDirection.RTL)], [0, 0], 'LTR, RTL');
     });
     // Last: on failure the extension stays in its error state.
@@ -463,7 +468,7 @@ export const run = harness(async () => {
         eq([ext().state, String(ext().error ?? '')], [1, ''], 'enabled');
         lm.emit('monitors-changed');
         await sleep(300);
-        eq(rect(inst()._bar)[3], 48, 'placed once a monitor is there');
+        eq(rect(barActor())[3], 48, 'placed once a monitor is there');
     });
     // The emptied panelBox keeps its old height while it is hidden (a hidden actor is not laid out), and the Shell went on
     // reserving it: windows maximized 32 px below the top edge.
@@ -518,16 +523,17 @@ export const run = harness(async () => {
         }
     });
     await test('under a fullscreen window the bar is shown in the overview, and hidden again after it', async () => {
-        const E = await fresh({position: 'left'}), w = await clientWindow('gap');
+        await fresh({position: 'left'});
+        const w = await clientWindow('gap');
         await fullscreen(w, true);
-        eq(E._bar.visible, false, 'hidden under the fullscreen window');
+        eq(barActor().visible, false, 'hidden under the fullscreen window');
         for (const [name, show] of [['in the overview', true], ['after it', false]]) {
             show ? Main.overview.show() : Main.overview.hide();
             await sleep(1200);
-            eq(E._bar.visible, show, `the bar ${name}`);
+            eq(barActor().visible, show, `the bar ${name}`);
         }
         await fullscreen(w, false);
-        eq(E._bar.visible, true, 'back after fullscreen');
+        eq(barActor().visible, true, 'back after fullscreen');
     });
     await test('the clock fits its text as soon as a bar enabled or changed under a fullscreen window shows', async () => {
         // (While the bar is hidden, the clock is not restyled: it keeps its previous font.)
@@ -543,7 +549,7 @@ export const run = harness(async () => {
             await fullscreen(w, true);
             before ? Object.entries(change).forEach(kv => setPref(...kv)) : await fresh(change);
             await sleep(300);
-            eq(inst()._bar.visible, false, `${name}: hidden under the fullscreen window`);
+            eq(barActor().visible, false, `${name}: hidden under the fullscreen window`);
             overview ? (Main.overview.show(), await sleep(1200)) : await fullscreen(w, false);   // (the bar shows in the overview too)
             ok(lines() > 1, `${name}: the clock is wrapped`);
             near(rect(clock())[3], rect(label())[3], 1, `${name}: the clock is as high as its text`);

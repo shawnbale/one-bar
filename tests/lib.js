@@ -264,6 +264,41 @@ export async function clearOfTick(seconds) {
 // Live settings object of the running extension.
 export const settings = () => inst()._settings;
 
+// ---------------------------------------------------------------- the parts of the running extension
+// Tests reach the extension's parts only through these, so a part that moves to another module is changed here once.
+export const barActor = () => inst()._bar;
+export const ourDash = () => inst()._dash;
+export const setOurDash = dash => (inst()._dash = dash);
+export const barMenu = () => inst()._menu;
+export const overflowTray = () => inst()._tray;
+export const clockBubble = () => inst()._bubble;
+export const dragCover = () => inst()._dragCover;
+export const slidOut = () => inst()._slidOut;
+export const edgeDir = () => inst()._edgeDir;
+export const setEdgeDir = dir => (inst()._edgeDir = dir);
+export const barSide = () => inst()._side;
+export const appliedVertical = () => inst()._vertical;
+export const logicalThickness = () => inst()._thickness();
+export const liveThickness = () => inst()._liveThickness;
+// Sets the live thickness (null: none) and applies the settings, as the drag and the slider do.
+export function setLiveThickness(t) {
+    inst()._liveThickness = t;
+    inst()._apply();
+}
+export const applySettings = () => inst()._apply();
+export const paintBar = () => inst()._paint();
+export const pickColor = (key, title) => inst()._pick(key, title);
+export const colorPicker = () => inst()._picker;
+export const stageEvent = event => inst()._onStageEvent(global.stage, event);
+export const placeLabel = item => inst()._placeLabel(item);
+export const positionItems = () => inst()._positionItems;
+export const monitorItems = () => inst()._monitorItems;
+export const monitorSubmenu = () => inst()._monitorSubmenu;
+export const panelBoxes = () => inst()._boxes;
+export const boxWrappers = () => inst()._wraps;
+export const hideTimer = () => inst()._hideTimer;
+export const undoSize = () => inst()._undo.length;
+
 // Disable (if needed), preset the settings, enable, park the pointer mid-screen. Returns the instance.
 export async function fresh(over = {}) {
     if (ext().state === 1)
@@ -362,7 +397,7 @@ export const CURSOR = Clutter.CursorType;
 export const resizeCursor = pos => pos === 'top' || pos === 'bottom' ? CURSOR.NS_RESIZE : CURSOR.EW_RESIZE;
 export const isVertical = pos => pos === 'left' || pos === 'right';
 // The bar's current thickness in px (its size across the short axis).
-export const thickness = pos => rect(inst()._bar)[isVertical(pos) ? 2 : 3];
+export const thickness = pos => rect(barActor())[isVertical(pos) ? 2 : 3];
 // [start, end] of an actor along the bar's long axis.
 export const span = (pos, a) => {
     const [x, y, w, h] = rect(a);
@@ -370,12 +405,12 @@ export const span = (pos, a) => {
 };
 // How many px of the bar are on screen (it sticks out of the edge by thickness minus this).
 export function visiblePx(pos) {
-    const [x, y, w, h] = rect(inst()._bar);
+    const [x, y, w, h] = rect(barActor());
     return {bottom: H - y, top: y + h, left: x + w, right: W - x}[pos];
 }
 // A point on the bar's own background (not on any child) away from the resize strip, or throws with what covers its centre.
 export function barBackground() {
-    const bar = inst()._bar, [x0, y0, w, h] = rect(bar);
+    const bar = barActor(), [x0, y0, w, h] = rect(bar);
     for (let i = 0; i < 400; i++) {
         const [x, y] = w > h ? [x0 + 20 + i * (w - 40) / 400, y0 + h / 3] : [x0 + w / 3, y0 + 20 + i * (h - 40) / 400];
         if (global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y) === bar)
@@ -385,7 +420,7 @@ export function barBackground() {
 }
 export const pickAt = (x, y) => global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
 // App icons of our dash (the DashIcon buttons).
-export const dashIcons = () => inst()._dash._box.get_children().map(i => i.child).filter(c => c?.app);
+export const dashIcons = () => ourDash()._box.get_children().map(i => i.child).filter(c => c?.app);
 
 // ---------------------------------------------------------------- fake third-party indicators
 let fakes = 0;
@@ -417,7 +452,7 @@ export async function relaidOut(a) {
 // (Relaid out first: the minute may have changed just now.)
 export const plain = async () => (await relaidOut(label()), {width: rect(label())[2], height: rect(label())[3], lines: lines()});
 // Everything whose place along the bar must not depend on the dot.
-export const layout = () => [...boxes(), inst()._dash, clock()].map(a => rect(a).map(Math.round));
+export const layout = () => [...boxes(), ourDash(), clock()].map(a => rect(a).map(Math.round));
 // The panel's boxes take only their natural size along the bar.
 export function natural(vertical, msg) {
     boxes().forEach((b, i) => {
@@ -560,4 +595,4 @@ export async function clientWindow(name = '') {
 }
 
 // The "Position" row of the bar menu (the first row is the "Minimize all windows" action).
-export const positionRow = E => E._menu._getMenuItems().find(i => i.label.text === 'Position');
+export const positionRow = () => barMenu()._getMenuItems().find(i => i.label.text === 'Position');

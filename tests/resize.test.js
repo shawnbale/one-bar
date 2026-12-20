@@ -5,10 +5,12 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 
-import {harness, closeMenu, test, ok, eq, defer, fresh, disable, inst, settings, prefs, sleep, move, button, click,
-    rclick, parkPointer, centre, rect, workArea, expected, sliver, resizeStrip, visiblePx, pickAt,
-    dashIcons, panel, pointAt, clientWindow, resizeCursor, thickness, CURSOR, POSITIONS, uiScale, W, H, pressKey,
-    isVertical, setFavorites, span, addFake, fullscreen} from './lib.js';
+import {
+    harness, closeMenu, test, ok, eq, defer, fresh, disable, settings, prefs, sleep, move, button, click, rclick, parkPointer,
+    centre, rect, workArea, expected, sliver, resizeStrip, visiblePx, pickAt, dashIcons, panel, pointAt, clientWindow,
+    resizeCursor, thickness, CURSOR, POSITIONS, uiScale, W, H, pressKey, isVertical, setFavorites, span, addFake, fullscreen,
+    barActor, ourDash, barMenu, dragCover, slidOut, logicalThickness, stageEvent
+} from './lib.js';
 
 // The hotspot of the cursor mutter really draws (arrow and resize cursors differ). The drawn cursor follows the
 // actor under the pointer one pointer event late, so the pointer is wiggled onto (x, y) first.
@@ -35,7 +37,7 @@ async function startDrag(E) {
     defer(() => button(Clutter.BUTTON_PRIMARY, false));
     await button(Clutter.BUTTON_PRIMARY, true);
     await move(...pointAt('bottom', 70), 100);
-    ok(E._dragCover && E._thickness() === 70, 'dragging');
+    ok(dragCover() && logicalThickness() === 70, 'dragging');
 }
 
 // The icon size (logical px) the bar allows, from what is measured on it: the dash plus Show Apps must hold n items with an app button's
@@ -44,7 +46,7 @@ function allowed(pos, E, thicknessPx) {
     const along = isVertical(pos) ? 3 : 2, across = 5 - along, sc = uiScale(), apps = dashIcons(), n = apps.length + 1;
     // (Preferred sizes: a button is stretched across the bar.)
     const [button, icon] = [apps[0], apps[0]._delegate.icon.icon].map(a => a.get_preferred_size()), gap = span(pos, apps[1])[0] - span(pos, apps[0])[1];
-    const room = rect(E._dash)[along] + rect(E._dash._showAppsIcon)[along];
+    const room = rect(ourDash())[along] + rect(ourDash()._showAppsIcon)[along];
     const byLength = Math.floor((room - n * (button[along] - icon[along]) - (n - 1) * gap) / (n + 1) / sc);
     const byThickness = Math.floor(thicknessPx - (button[across] - icon[across]) / sc);
     return {size: Math.max(12, Math.min(byLength, byThickness)), limited: byLength < byThickness, n, room, gap};
@@ -54,49 +56,50 @@ export const run = harness(async () => {
     // ------------------------------------------------------------------ resize drag
     await test('resize drag: cursor on the inner edge only, live thickness, clamped, ends on release', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos});
+            await fresh({position: pos});
             await move(...pointAt(pos, 25), 100);
-            eq(E._bar.cursor_type, CURSOR.INHERIT, `no resize cursor mid-bar ${pos}`);
+            eq(barActor().cursor_type, CURSOR.INHERIT, `no resize cursor mid-bar ${pos}`);
             await move(...pointAt(pos, 47), 150);
-            eq(E._bar.cursor_type, resizeCursor(pos), `resize cursor on the inner edge ${pos}`);
+            eq(barActor().cursor_type, resizeCursor(pos), `resize cursor on the inner edge ${pos}`);
             await button(Clutter.BUTTON_PRIMARY, true);
             await move(...pointAt(pos, 80), 120);
-            eq(E._thickness(), 80, `thickness follows the pointer ${pos}`);
-            eq(rect(E._bar), expected(pos, 80).bar, `bar follows ${pos}`);
+            eq(logicalThickness(), 80, `thickness follows the pointer ${pos}`);
+            eq(rect(barActor()), expected(pos, 80).bar, `bar follows ${pos}`);
             eq(workArea(), expected(pos, 80).wa, `work area follows ${pos}`);
-            eq(E._dash._maxHeight, 80 * uiScale(), 'dash icon budget follows');
+            eq(ourDash()._maxHeight, 80 * uiScale(), 'dash icon budget follows');
             await move(...pointAt(pos, 3), 120);
-            eq(E._thickness(), 32, `clamped low ${pos}`);
+            eq(logicalThickness(), 32, `clamped low ${pos}`);
             await move(...pointAt(pos, 700), 120);
-            eq(E._thickness(), 128, `clamped high ${pos}`);
+            eq(logicalThickness(), 128, `clamped high ${pos}`);
             await move(...pointAt(pos, 100), 120);
             await button(Clutter.BUTTON_PRIMARY, false);
-            ok(!E._dragCover, 'drag ended');
+            ok(!dragCover(), 'drag ended');
             eq(settings().get_int('thickness'), 100);
             await move(...pointAt(pos, 130), 120);
             eq(settings().get_int('thickness'), 100, `no resizing after release ${pos}`);
             await parkPointer();
-            eq(E._bar.cursor_type, CURSOR.INHERIT, `cursor reset on leave ${pos}`);
+            eq(barActor().cursor_type, CURSOR.INHERIT, `cursor reset on leave ${pos}`);
             await move(...pointAt(pos, 99), 100);
             await button(Clutter.BUTTON_SECONDARY, true);
             await button(Clutter.BUTTON_SECONDARY, false);
             eq(settings().get_int('thickness'), 100, `a right-click on the edge does not resize ${pos}`);
-            closeMenu(E._menu);
+            closeMenu(barMenu());
         }
     });
     await test('resize strip covers the whole inner edge over buttons; a click elsewhere on them still works', async () => {
         for (const pos of ['bottom', 'left']) {
-            const E = await fresh({position: pos}), clock = panel().statusArea.dateMenu;
+            await fresh({position: pos});
+            const clock = panel().statusArea.dateMenu;
             const along = pos === 'bottom' ? centre(clock)[0] : centre(clock)[1];
             const spot = resizeStrip(pos, along);
             const target = pickAt(...spot);
-            ok(target && target !== E._bar && E._bar.contains(target), `a bar child is under the strip at ${spot}: ${target}`);
+            ok(target && target !== barActor() && barActor().contains(target), `a bar child is under the strip at ${spot}: ${target}`);
             await move(...spot, 150);
-            eq(E._bar.cursor_type, resizeCursor(pos), `resize cursor over the clock ${pos}`);
+            eq(barActor().cursor_type, resizeCursor(pos), `resize cursor over the clock ${pos}`);
             await button(Clutter.BUTTON_PRIMARY, true);
-            ok(E._dragCover, `press over the clock starts a drag ${pos}`);
+            ok(dragCover(), `press over the clock starts a drag ${pos}`);
             await button(Clutter.BUTTON_PRIMARY, false);
-            ok(!E._dragCover && !panel().statusArea.dateMenu.menu.isOpen, `released; the calendar did not open ${pos}`);
+            ok(!dragCover() && !panel().statusArea.dateMenu.menu.isOpen, `released; the calendar did not open ${pos}`);
             await click(...centre(clock));
             await sleep(400);
             ok(panel().statusArea.dateMenu.menu.isOpen, `clicking the middle of the clock still opens the calendar ${pos}`);
@@ -110,22 +113,22 @@ export const run = harness(async () => {
         }
     });
     await test('resize drag does not hide an auto-hide bar even when the pointer leaves it', async () => {
-        const E = await fresh({'auto-hide': true});
+        await fresh({'auto-hide': true});
         await sleep(900);
         await move(...sliver('bottom'), 400);
         await move(...resizeStrip('bottom'), 100);
         await button(Clutter.BUTTON_PRIMARY, true);
-        ok(E._dragCover);
+        ok(dragCover());
         await move(960, 300, 100);   // far away: the bar is no longer hovered and thickness is clamped to 128
         await sleep(1800);
-        ok(!E._slidOut && E._bar.translation_y === 0, 'still fully shown after 1.8 s mid-drag');
+        ok(!slidOut() && barActor().translation_y === 0, 'still fully shown after 1.8 s mid-drag');
         eq(visiblePx('bottom'), 128 * uiScale());
         await button(Clutter.BUTTON_PRIMARY, false);
         await sleep(1500);
-        ok(E._slidOut, 'hides once the drag is over');
+        ok(slidOut(), 'hides once the drag is over');
     });
     await test('resize drag causes exactly one dconf write, at its end (no GSettings delay mode); one cut short by disable stores the last step', async () => {
-        const E = await fresh();
+        await fresh();
         let writes = 0;
         const id = prefs().connect('changed::thickness', () => writes++);
         defer(() => prefs().disconnect(id));
@@ -146,14 +149,14 @@ export const run = harness(async () => {
         await move(...pointAt('bottom', 99), 100);
         await button(Clutter.BUTTON_PRIMARY, true);
         await move(...pointAt('bottom', 60), 100);
-        ok(E._dragCover);
+        ok(dragCover());
         await disable();
         await button(Clutter.BUTTON_PRIMARY, false);
         eq(prefs().get_int('thickness'), 60, 'the last step before the disable was stored');
     });
     await test('resize drag grows the bar over a client window, and a lost release cannot leave it stuck', async () => {
         for (const pos of ['bottom', 'right']) {
-            const E = await fresh({position: pos});
+            await fresh({position: pos});
             await clientWindow();   // maximized: the pointer leaves the bar for a Wayland client
             await move(...resizeStrip(pos), 100);
             await button(Clutter.BUTTON_PRIMARY, true);
@@ -161,16 +164,16 @@ export const run = harness(async () => {
                 await move(...pointAt(pos, d), 80);
             eq(thickness(pos), 110, `bar grew while the pointer was over the window ${pos}`);
             await button(Clutter.BUTTON_PRIMARY, false);
-            ok(!E._dragCover, `released over the window ${pos}`);
+            ok(!dragCover(), `released over the window ${pos}`);
             eq(prefs().get_int('thickness'), 110, `stored ${pos}`);
 
             await move(...resizeStrip(pos, undefined, 110), 100);
             await button(Clutter.BUTTON_PRIMARY, true);
-            ok(E._dragCover, `second drag ${pos}`);
+            ok(dragCover(), `second drag ${pos}`);
             // The release never arrived: a motion event without the button held.
             const motion = {type: () => Clutter.EventType.MOTION, get_coords: () => pointAt(pos, 120), get_state: () => 0};
-            E._onStageEvent(global.stage, motion);
-            ok(!E._dragCover && E._bar.cursor_type === CURSOR.INHERIT, `button-less motion ends the drag ${pos}`);
+            stageEvent(motion);
+            ok(!dragCover() && barActor().cursor_type === CURSOR.INHERIT, `button-less motion ends the drag ${pos}`);
             await button(Clutter.BUTTON_PRIMARY, false);
         }
     });
@@ -180,16 +183,16 @@ export const run = harness(async () => {
         await startDrag(E);
         const st = modalDialog();
         await sleep(600);
-        ok(!E._dragCover && prefs().get_int('thickness') === 70, 'the dialog\'s grab ended the drag and stored its value');
+        ok(!dragCover() && prefs().get_int('thickness') === 70, 'the dialog\'s grab ended the drag and stored its value');
         const [bx, by] = centre(st.button);
-        ok(pickAt(bx, by) !== E._dragCover, `the cover is not over the dialog's button (${pickAt(bx, by)})`);
+        ok(pickAt(bx, by) !== dragCover(), `the cover is not over the dialog's button (${pickAt(bx, by)})`);
         await move(bx, by, 150);
         await button(Clutter.BUTTON_PRIMARY, false, 200);   // goes to the dialog's grab: the drag cannot see it
         await click(bx, by);
         await sleep(300);
         eq(st.clicked, 1, 'the dialog button got the click');
         await move(960, 300, 150);
-        ok(!E._dragCover, 'the first motion after the dialog closed ended the drag');
+        ok(!dragCover(), 'the first motion after the dialog closed ended the drag');
         eq(prefs().get_int('thickness'), 70, 'the drag value was stored');
     });
     await test('a modal dialog or quick settings opened mid-drag from the keyboard ends the drag; Escape closes the dialog', async () => {
@@ -197,20 +200,20 @@ export const run = harness(async () => {
         await startDrag(E);
         panel().toggleQuickSettings();
         await sleep(600);
-        ok(!E._dragCover && prefs().get_int('thickness') === 70, 'quick settings\' grab ended the drag and stored its value');
+        ok(!dragCover() && prefs().get_int('thickness') === 70, 'quick settings\' grab ended the drag and stored its value');
         closeMenu(panel().statusArea.quickSettings.menu);
         await button(Clutter.BUTTON_PRIMARY, false, 200);
         E = await fresh();
         await startDrag(E);
         const st = modalDialog();
         await sleep(600);
-        ok(!E._dragCover, 'the dialog\'s grab ended the drag');
+        ok(!dragCover(), 'the dialog\'s grab ended the drag');
         await button(Clutter.BUTTON_PRIMARY, false, 200);
         await pressKey(Clutter.KEY_Escape);
         await sleep(400);
         eq([st.clicked, Main.modalCount], [1, 0], 'Escape closed the dialog');
         await move(960, 500, 150);
-        ok(!E._dragCover, 'the drag ended');
+        ok(!dragCover(), 'the drag ended');
         eq(prefs().get_int('thickness'), 70, 'stored');
     });
     await test('the resize cursor is not drawn over a modal dialog or quick settings opened from the keyboard while the pointer is on the strip', async () => {
@@ -229,14 +232,14 @@ export const run = harness(async () => {
         }
     });
     await test('a stage cursor set by other Shell code (the dwell-click crosshair) survives pointer motion, also over the strip', async () => {
-        const E = await fresh();
+        await fresh();
         await move(900, 500, 100);
         global.stage.cursor_type = CURSOR.CROSSHAIR;   // what pointerA11yTimeout.js does during a dwell gesture
         defer(() => (global.stage.cursor_type = CURSOR.INHERIT));
         await move(903, 502, 100);
         eq(global.stage.cursor_type, CURSOR.CROSSHAIR, 'kept after motion');
         await move(...resizeStrip('bottom'), 150);
-        eq(E._bar.cursor_type, resizeCursor('bottom'), 'the strip still shows the resize cursor');
+        eq(barActor().cursor_type, resizeCursor('bottom'), 'the strip still shows the resize cursor');
         await move(903, 502, 150);
         eq(global.stage.cursor_type, CURSOR.CROSSHAIR, 'kept after a visit to the strip');
     });
@@ -267,17 +270,17 @@ export const run = harness(async () => {
                 for (let px = 0; px < lengths; px++) {
                     filler.set_size(isVertical(pos) ? 1 : px, isVertical(pos) ? px : 1);
                     await sleep(200);
-                    const items = [...dashIcons(), E._dash.showAppsButton], state = () => items.map(i => i._delegate.icon.icon);
-                    const msg = `${pos} ${t} px, ${n} favourites, bar ${px} px shorter`, size = E._dash.iconSize, textures = state();
+                    const items = [...dashIcons(), ourDash().showAppsButton], state = () => items.map(i => i._delegate.icon.icon);
+                    const msg = `${pos} ${t} px, ${n} favourites, bar ${px} px shorter`, size = ourDash().iconSize, textures = state();
                     let changes = 0;
-                    const id = E._dash.connect('icon-size-changed', () => changes++);
+                    const id = ourDash().connect('icon-size-changed', () => changes++);
                     await sleep(Math.max(150, 2000 / lengths));   // (at least 2 s in all for each bar)
-                    E._dash.disconnect(id);
-                    eq([changes, E._dash.iconSize], [0, size], `the icon size stays ${msg}`);
+                    ourDash().disconnect(id);
+                    eq([changes, ourDash().iconSize], [0, size], `the icon size stays ${msg}`);
                     ok(state().every((icon, i) => icon && icon === textures[i]), `no icon texture is made anew ${msg}`);
                     const fit = allowed(pos, E, t);
                     ok(fit.limited, `the length, not the thickness, limits the icons ${msg}`);
-                    ok(span(pos, E._dash._box.get_last_child())[1] <= span(pos, E._dash)[1] + 0.5, `the icons fit the dash ${msg}`);
+                    ok(span(pos, ourDash()._box.get_last_child())[1] <= span(pos, ourDash())[1] + 0.5, `the icons fit the dash ${msg}`);
                     eq(size, fit.size, `the size is the largest that fits ${msg}`);
                 }
             } finally {
@@ -295,13 +298,13 @@ export const run = harness(async () => {
             const E = await fresh({position: pos, thickness: t});
             eq(uiScale(), 2, 'scale');
             for (let i = 0; i < 2; i++) {
-                const msg = `${pos} ${t}, ${n} favourites, scale 2, round ${i}`, size = E._dash.iconSize, g = allowed(pos, E, t);
+                const msg = `${pos} ${t}, ${n} favourites, scale 2, round ${i}`, size = ourDash().iconSize, g = allowed(pos, E, t);
                 let changes = 0;
-                const id = E._dash.connect('icon-size-changed', () => changes++);
+                const id = ourDash().connect('icon-size-changed', () => changes++);
                 await sleep(400);
-                E._dash.disconnect(id);
+                ourDash().disconnect(id);
                 ok(g.limited, `the length limits the icons ${msg} (${JSON.stringify(g)})`);
-                eq([changes, E._dash.iconSize, size], [0, g.size, g.size], `size stays, the largest that fits ${msg}`);
+                eq([changes, ourDash().iconSize, size], [0, g.size, g.size], `size stays, the largest that fits ${msg}`);
                 const filler = new St.Widget({width: isVertical(pos) ? 1 : 3, height: isVertical(pos) ? 3 : 1});
                 Main.panel._rightBox.add_child(filler);   // a different length for the second round
                 defer(() => filler.destroy());
@@ -319,12 +322,12 @@ export const run = harness(async () => {
         const settle = async what => {
             await sleep(900);
             let changes = 0;
-            const id = E._dash.connect('icon-size-changed', () => changes++);
+            const id = ourDash().connect('icon-size-changed', () => changes++);
             await sleep(500);
-            E._dash.disconnect(id);
-            const g = allowed(pos, E, E._settings.get_int('thickness'));
+            ourDash().disconnect(id);
+            const g = allowed(pos, E, settings().get_int('thickness'));
             limited += g.limited;
-            eq([changes, E._dash.iconSize], [0, g.size], `${what}: still, and the largest that fits (${JSON.stringify(g)})`);
+            eq([changes, ourDash().iconSize], [0, g.size], `${what}: still, and the largest that fits (${JSON.stringify(g)})`);
             ok(dashIcons().every(i => i._delegate.icon.icon), `${what}: every icon has its texture`);
         };
         await settle('start');
@@ -346,7 +349,7 @@ export const run = harness(async () => {
         }
         const w = await clientWindow('len');
         await fullscreen(w, true);
-        eq(E._bar.visible, false, 'hidden under the fullscreen window');
+        eq(barActor().visible, false, 'hidden under the fullscreen window');
         setFavorites(14);
         await sleep(400);
         setFavorites(10);

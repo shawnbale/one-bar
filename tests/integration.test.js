@@ -7,9 +7,12 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
-import {harness, closeMenu, test, ok, eq, near, fresh, disable, inst, settings, sleep, move, click, rclick,
-    parkPointer, pointAt, centre, rect, workArea, pressKey, expected, side, POSITIONS, uiScale, addFake,
-    barBackground, dashIcons, span, positionRow, clientWindow, defer, prefs, enable, liveHandlers} from './lib.js';
+import {
+    harness, closeMenu, test, ok, eq, near, fresh, disable, settings, sleep, move, click, rclick, parkPointer, pointAt, centre,
+    rect, workArea, pressKey, expected, side, POSITIONS, uiScale, addFake, barBackground, dashIcons, span, positionRow,
+    clientWindow, defer, prefs, enable, liveHandlers, barActor, ourDash, barMenu, overflowTray, clockBubble, barSide,
+    positionItems, boxes
+} from './lib.js';
 
 const P = () => Main.panel;
 // Which side of `outer` the box `inner` sits on, for a bar at `pos` (the inside is toward the screen centre).
@@ -20,12 +23,12 @@ const onInside = (pos, inner, outer, slack = 2) => ({
 
 export const run = harness(async () => {
     await test('enable puts the bar in place of the panel; disable gives the panel back', async () => {
-        const E = await fresh();
+        await fresh();
         ok(P().get_parent() === null, 'Main.panel is off the stage');
-        eq(E._bar.get_children().map(a => a.name ?? a.get_first_child().name), [   // (the panel's boxes are in wrappers)
+        eq(barActor().get_children().map(a => a.name ?? a.get_first_child().name), [   // (the panel's boxes are in wrappers)
             'panelLeft', null, 'dash', 'panelCenter', 'panelRight']);
-        eq(E._bar.name, 'panel');
-        ok(Main.layoutManager._trackedActors.some(a => a.actor === E._bar), 'bar tracked as chrome');
+        eq(barActor().name, 'panel');
+        ok(Main.layoutManager._trackedActors.some(a => a.actor === barActor()), 'bar tracked as chrome');
         await disable();
         ok(Main.layoutManager.panelBox.get_child_at_index(0) === P(), 'panel back at index 0');
         eq(P().get_children().map(a => a.name), ['panelLeft', 'panelCenter', 'panelRight']);
@@ -33,10 +36,11 @@ export const run = harness(async () => {
 
     await test('app icons are packed at the start of the bar, Activities, then Show Apps (a gap between), then the icons', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos}), first = ([a, b]) => a <= b + 1;
-            const [bar, apps, act, dash, centre] = [E._bar, E._dash._showAppsIcon, P().statusArea.activities,
-                E._dash._box, P()._centerBox].map(a => span(pos, a));
-            const icons = dashIcons(), [barStart] = span(pos, E._bar);
+            await fresh({position: pos});
+            const first = ([a, b]) => a <= b + 1;
+            const [bar, apps, act, dash, centre] = [barActor(), ourDash()._showAppsIcon, P().statusArea.activities,
+                ourDash()._box, P()._centerBox].map(a => span(pos, a));
+            const icons = dashIcons(), [barStart] = span(pos, barActor());
             ok(icons.length >= 2, 'favourites present');
             ok(Math.abs(act[0] - bar[0]) < 8, `Activities at the very start ${pos}: ${act} in ${bar}`);
             ok(first([act[1], apps[0]]) && first([apps[1], span(pos, icons[0])[0]]), `Activities, Show Apps, icons in order ${pos}`);
@@ -53,18 +57,19 @@ export const run = harness(async () => {
         prefs().reset('position');
         await enable();
         eq(prefs().get_string('position'), 'left');
-        eq(inst()._side, St.Side.LEFT, 'bar is on the left edge');
+        eq(barSide(), St.Side.LEFT, 'bar is on the left edge');
     });
 
     await test('Minimize all windows: the active workspace\'s normal windows only; the menu closes; they restore', async () => {
-        const E = await fresh({position: 'left'}), ws = global.workspace_manager, item = () => E._menu._getMenuItems()[0];
+        await fresh({position: 'left'});
+        const ws = global.workspace_manager, item = () => barMenu()._getMenuItems()[0];
         const run = async () => {
             await rclick(...barBackground());
             await sleep(300);
-            ok(E._menu.isOpen, 'menu open');
+            ok(barMenu().isOpen, 'menu open');
             item().activate(null);
             await sleep(600);
-            ok(!E._menu.isOpen, 'menu closed after the action');
+            ok(!barMenu().isOpen, 'menu closed after the action');
         };
         // Nothing to minimize: no error, the menu still closes.
         await run();
@@ -142,44 +147,46 @@ export const run = harness(async () => {
     });
 
     await test('the context menu has an Icon size slider bound to the thickness', async () => {
-        const E = await fresh({position: 'bottom'}), slider = E._menu.box.get_children()
+        await fresh({position: 'bottom'});
+        const slider = barMenu().box.get_children()
             .flatMap(i => i.get_children?.() ?? []).find(a => a instanceof Slider);
         ok(slider, 'slider in the menu');
         near(slider.value, (48 - 32) / 96, 0.01, 'starts at the thickness');
         slider.value = 0.5;
         await sleep(300);
         eq(settings().get_int('thickness'), 80, 'slider sets the thickness');
-        eq(rect(E._bar)[3], 80 * uiScale(), 'bar follows');
+        eq(rect(barActor())[3], 80 * uiScale(), 'bar follows');
         settings().set_int('thickness', 128);
         near(slider.value, 1, 0.01, 'slider follows the setting');
     });
 
     await test('geometry, struts, orientation, clock wrap and arrow sides, every position and thickness', async () => {
-        const E = await fresh(), k = uiScale();
+        await fresh();
+        const k = uiScale();
         for (const pos of POSITIONS) {
             for (const t of [32, 48, 77, 128]) {
                 const msg = `${pos}/${t}`, vertical = pos === 'left' || pos === 'right';
                 settings().set_string('position', pos);
                 settings().set_int('thickness', t);
                 await sleep(350);
-                eq(rect(E._bar), expected(pos, t).bar, `bar ${msg}`);
+                eq(rect(barActor()), expected(pos, t).bar, `bar ${msg}`);
                 eq(workArea(), expected(pos, t).wa, `work area ${msg}`);
                 const o = vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
-                for (const a of [E._bar, ...E._boxes, E._dash._dashContainer, E._dash._box.layout_manager,
+                for (const a of [barActor(), ...boxes(), ourDash()._dashContainer, ourDash()._box.layout_manager,
                     P().statusArea.quickSettings._indicators])
                     eq(a.orientation, o, `orientation ${msg}`);
                 eq(P().statusArea.dateMenu._clockDisplay.clutter_text.line_wrap, vertical, `wrap ${msg}`);
                 if (vertical)
                     ok(P().statusArea.dateMenu.get_transformed_size()[0] <= t * k + 1, `clock fits ${msg}`);
-                ok(E._dash.iconSize <= t * k, `icon size ${E._dash.iconSize} fits ${msg}`);
-                eq(E._dash._maxHeight, t * k, `dash thickness ${msg}`);
+                ok(ourDash().iconSize <= t * k, `icon size ${ourDash().iconSize} fits ${msg}`);
+                eq(ourDash()._maxHeight, t * k, `dash thickness ${msg}`);
                 for (const [role, ind] of Object.entries(P().statusArea)) {
                     if (ind.menu?._boxPointer)
                         eq(ind.menu._boxPointer._arrowSide, side(pos), `${role} arrow ${msg}`);
                 }
-                eq(E._tray._popup._arrowSide, side(pos), `tray side ${msg}`);
-                eq(E._bubble._popup._arrowSide, side(pos), `bubble side ${msg}`);
-                eq(E._menu.actor._arrowSide, side(pos), `menu side ${msg}`);
+                eq(overflowTray()._popup._arrowSide, side(pos), `tray side ${msg}`);
+                eq(clockBubble()._popup._arrowSide, side(pos), `bubble side ${msg}`);
+                eq(barMenu().actor._arrowSide, side(pos), `menu side ${msg}`);
             }
         }
         settings().set_string('position', 'top');
@@ -189,73 +196,75 @@ export const run = harness(async () => {
     });
 
     await test('dash items and Show Apps sit inside the bar; icon size follows thickness', async () => {
-        const E = await fresh({position: 'left'}), bar = rect(E._bar);
+        await fresh({position: 'left'});
+        const bar = rect(barActor());
         const inside = a => {
             const r = rect(a);
             return r[0] >= bar[0] - 1 && r[1] >= bar[1] - 1 && r[0] + r[2] <= bar[0] + bar[2] + 1 &&
                 r[1] + r[3] <= bar[1] + bar[3] + 1;
         };
-        const items = E._dash._box.get_children();
+        const items = ourDash()._box.get_children();
         ok(items.length >= 2 && items.every(inside), 'app icons inside the bar');
-        ok(E._dash._showAppsIcon.visible && E._dash._showAppsIcon.mapped && inside(E._dash.showAppsButton), 'Show Apps visible');
-        const [w, h] = E._dash._showAppsIcon.get_transformed_size();
+        ok(ourDash()._showAppsIcon.visible && ourDash()._showAppsIcon.mapped && inside(ourDash().showAppsButton), 'Show Apps visible');
+        const [w, h] = ourDash()._showAppsIcon.get_transformed_size();
         ok(w > 8 && h > 8, `Show Apps size ${w}x${h}`);
         settings().set_int('thickness', 128);
         await sleep(500);
-        const big = E._dash.iconSize;
+        const big = ourDash().iconSize;
         settings().set_int('thickness', 32);
         await sleep(500);
-        ok(big > E._dash.iconSize, `icon size ${big} > ${E._dash.iconSize}`);
+        ok(big > ourDash().iconSize, `icon size ${big} > ${ourDash().iconSize}`);
     });
 
     await test('monitors-changed re-applies the geometry', async () => {
-        const E = await fresh({position: 'right'});
-        E._bar.set_size(10, 10);
-        E._bar.set_position(5, 5);
+        await fresh({position: 'right'});
+        barActor().set_size(10, 10);
+        barActor().set_position(5, 5);
         Main.layoutManager.emit('monitors-changed');
         await sleep(300);
-        eq(rect(E._bar), expected('right', 48).bar);
+        eq(rect(barActor()), expected('right', 48).bar);
     });
 
     await test('overflow-tray / clock-bubble settings create and destroy the widgets live', async () => {
-        const E = await fresh();
-        ok(E._tray && E._bubble);
+        await fresh();
+        ok(overflowTray() && clockBubble());
         settings().set_boolean('overflow-tray', false);
         settings().set_boolean('clock-bubble', false);
         await sleep(200);
-        ok(!E._tray && !E._bubble);
+        ok(!overflowTray() && !clockBubble());
         settings().set_boolean('overflow-tray', true);
         settings().set_boolean('clock-bubble', true);
         await sleep(200);
-        ok(E._tray && E._bubble);
+        ok(overflowTray() && clockBubble());
     });
 
     // ------------------------------------------------------------------ context menu
     await test('right-click on the bar background opens the menu on the inside; Escape closes it', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos});
+            await fresh({position: pos});
             await rclick(...barBackground());
             await sleep(300);
-            ok(E._menu.isOpen, `open ${pos}`);
-            eq(E._menu.actor._arrowSide, side(pos), `arrow ${pos}`);
-            ok(onInside(pos, rect(E._menu.actor), rect(E._bar)), `menu on the inside ${pos}`);
-            eq(E._menu._getMenuItems().map(i => i.label.text).filter(Boolean), ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover',
+            ok(barMenu().isOpen, `open ${pos}`);
+            eq(barMenu().actor._arrowSide, side(pos), `arrow ${pos}`);
+            ok(onInside(pos, rect(barMenu().actor), rect(barActor())), `menu on the inside ${pos}`);
+            eq(barMenu()._getMenuItems().map(i => i.label.text).filter(Boolean), ['Minimize all windows', 'Position', 'Show on', 'Icon size', 'Auto-hide', 'Overflow tray', 'Clock bubble on hover',
                 'Panel color', 'Font/system icons color', 'Reset colors']);
-            positionRow(E).menu.open();
+            positionRow().menu.open();
             await sleep(300);
-            const checked = Object.entries(E._positionItems).filter(([, i]) => i._ornament === PopupMenu.Ornament.CHECK);
+            const checked = Object.entries(positionItems()).filter(([, i]) => i._ornament === PopupMenu.Ornament.CHECK);
             eq(checked.map(([name]) => name), [pos], 'only the current position is checked');
             await pressKey(Clutter.KEY_Escape);
-            ok(!E._menu.isOpen, `Escape closes the menu ${pos}`);
+            ok(!barMenu().isOpen, `Escape closes the menu ${pos}`);
         }
     });
 
     await test('menu switches and the Position items change the settings and follow them', async () => {
-        const E = await fresh(), menuItem = label => E._menu._getMenuItems().find(i => i.label.text === label);
+        await fresh();
+        const menuItem = label => barMenu()._getMenuItems().find(i => i.label.text === label);
         const open = async () => {
             await rclick(...barBackground());
             await sleep(300);
-            ok(E._menu.isOpen, 'menu open');
+            ok(barMenu().isOpen, 'menu open');
         };
         for (const [label, key] of [['Auto-hide', 'auto-hide'], ['Overflow tray', 'overflow-tray'],
             ['Clock bubble on hover', 'clock-bubble']]) {
@@ -270,24 +279,24 @@ export const run = harness(async () => {
             }
         }
         await open();
-        await click(...centre(positionRow(E)));
+        await click(...centre(positionRow()));
         await sleep(300);
-        ok(positionRow(E).menu.isOpen, 'Position submenu opens');
+        ok(positionRow().menu.isOpen, 'Position submenu opens');
         for (const pos of ['top', 'left', 'right', 'bottom']) {
-            await click(...centre(E._positionItems[pos]));
+            await click(...centre(positionItems()[pos]));
             await sleep(500);
             eq(settings().get_string('position'), pos, `position ${pos} chosen by click`);
-            ok(!E._menu.isOpen, 'menu closes after choosing');
-            for (const [name, item] of Object.entries(E._positionItems))
+            ok(!barMenu().isOpen, 'menu closes after choosing');
+            for (const [name, item] of Object.entries(positionItems()))
                 eq(item._ornament, name === pos ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE, `ornament ${name} @${pos}`);
             await parkPointer();
             await open();
-            if (!positionRow(E).menu.isOpen) {
-                await click(...centre(positionRow(E)));
+            if (!positionRow().menu.isOpen) {
+                await click(...centre(positionRow()));
                 await sleep(300);
             }
         }
-        closeMenu(E._menu);
+        closeMenu(barMenu());
         settings().set_boolean('clock-bubble', false);
         eq(menuItem('Clock bubble on hover').state, false, 'a settings change moves the switch');
     });
@@ -295,7 +304,8 @@ export const run = harness(async () => {
     // ------------------------------------------------------------------ app icons
     await test('disable() leaves no binding of the menu switches; a later writability change touches no destroyed item', async () => {
         // bind() binds a switch's 'sensitive' to the key's writability too (a dconf lock); both bindings must go.
-        const E = await fresh(), s = E._settings;
+        await fresh();
+        const s = settings();
         await disable();
         for (const key of ['auto-hide', 'overflow-tray', 'clock-bubble'])
             s.backend.writable_changed(`/org/gnome/shell/extensions/one-bar/${key}`);   // what a lock change does
@@ -304,12 +314,13 @@ export const run = harness(async () => {
     });
     await test('right-click on an app icon opens the stock app menu, away from the bar, not ours', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos}), icon = dashIcons()[0];
+            await fresh({position: pos});
+            const icon = dashIcons()[0];
             ok(dashIcons().length >= 2, 'dash has favourites');
             await rclick(...centre(icon));
             await sleep(500);
             ok(icon._menu?.isOpen, `app menu open ${pos}`);
-            ok(!E._menu.isOpen, `bar menu not opened over an icon ${pos}`);
+            ok(!barMenu().isOpen, `bar menu not opened over an icon ${pos}`);
             eq(icon._menu._boxPointer._arrowSide, side(pos), `arrow side ${pos}`);
             const labels = icon._menu._getMenuItems().map(i => i.label?.text).filter(Boolean);
             ok(icon._menu.constructor.name === 'AppMenu' && icon._menu._newWindowItem && icon._menu._detailsItem &&
@@ -337,11 +348,12 @@ export const run = harness(async () => {
     });
     await test('dash tooltips open on the inside, centred on the icon, every position', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos}), cont = E._dash._box.get_children()[1], icon = cont.child;
+            await fresh({position: pos});
+            const cont = ourDash()._box.get_children()[1], icon = cont.child;
             await move(...centre(icon), 900);
             ok(cont.label.visible && cont.label.opacity > 0, `label shown ${pos}`);
             const l = rect(cont.label), r = rect(icon);
-            ok(onInside(pos, l, rect(E._bar), 1), `tooltip on the inside ${pos}: ${l} vs bar ${rect(E._bar)}`);
+            ok(onInside(pos, l, rect(barActor()), 1), `tooltip on the inside ${pos}: ${l} vs bar ${rect(barActor())}`);
             if (pos === 'top' || pos === 'bottom')
                 near(l[0] + l[2] / 2, r[0] + r[2] / 2, 3, 'centred');
             else
@@ -352,7 +364,8 @@ export const run = harness(async () => {
 
     await test('Show Apps opens and closes the app grid and stays in sync with the overview', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos}), btn = E._dash.showAppsButton;
+            await fresh({position: pos});
+            const btn = ourDash().showAppsButton;
             await click(...centre(btn));
             await sleep(1500);
             ok(Main.overview.visible && btn.checked, `overview open, button checked ${pos}`);
@@ -361,7 +374,7 @@ export const run = harness(async () => {
             await sleep(1200);
             ok(!btn.checked, `button unchecked when the overview hides ${pos}`);
         }
-        const E = inst(), btn = E._dash.showAppsButton;
+        const btn = ourDash().showAppsButton;
         await click(...centre(btn));
         await sleep(1200);
         await click(...centre(btn));
@@ -371,7 +384,8 @@ export const run = harness(async () => {
     // The overview's page: 0 hidden, 1 window picker, 2 app grid.
     const page = () => Math.round(Main.overview._overview.controls._stateAdjustment.value);
     await test('Show Apps from the window picker (Activities, Super, the hot corner): one click shows the app grid', async () => {
-        const E = await fresh({position: 'bottom'}), btn = E._dash.showAppsButton;
+        await fresh({position: 'bottom'});
+        const btn = ourDash().showAppsButton;
         Main.overview.show();
         await sleep(1200);
         eq(page(), 1, 'window picker');
@@ -381,7 +395,8 @@ export const run = harness(async () => {
         eq(page(), 2, `one click shows the app grid (button checked ${btn.checked})`);
     });
     await test('Show Apps follows an app grid opened by Super+A, and a click closes it', async () => {
-        const E = await fresh({position: 'bottom'}), btn = E._dash.showAppsButton;
+        await fresh({position: 'bottom'});
+        const btn = ourDash().showAppsButton;
         Main.overview.showApps();   // Super+A with the overview hidden
         await sleep(1200);
         eq(page(), 2, 'app grid');
@@ -391,7 +406,8 @@ export const run = harness(async () => {
         ok(page() !== 2, `the click leaves the app grid (page ${page()}, checked ${btn.checked})`);
     });
     await test('Show Apps, Escape back to the window picker, then Show Apps shows the app grid again', async () => {
-        const E = await fresh({position: 'bottom'}), btn = E._dash.showAppsButton;
+        await fresh({position: 'bottom'});
+        const btn = ourDash().showAppsButton;
         await click(...centre(btn));
         await sleep(1200);
         eq(page(), 2, 'app grid');
@@ -408,16 +424,16 @@ export const run = harness(async () => {
     // ------------------------------------------------------------------ overflow tray
     await test('tray: indicators swept before and after enable, arrows follow, toggled off returns them', async () => {
         const early = addFake();
-        const E = await fresh();
+        await fresh();
         await sleep(300);
-        eq(early.container.get_parent(), E._tray._content, 'pre-existing indicator swept');
-        ok(E._tray._button.visible);
+        eq(early.container.get_parent(), overflowTray()._content, 'pre-existing indicator swept');
+        ok(overflowTray()._button.visible);
         const late = addFake();
         await sleep(300);
-        eq(late.container.get_parent(), E._tray._content, 'late indicator swept');
+        eq(late.container.get_parent(), overflowTray()._content, 'late indicator swept');
         eq(late.menu._boxPointer._arrowSide, St.Side.BOTTOM, 'late indicator menu opens away from the bar');
         for (const builtIn of ['quickSettings', 'dateMenu'])
-            ok(P().statusArea[builtIn].container.get_parent() !== E._tray._content, `${builtIn} not swept`);
+            ok(P().statusArea[builtIn].container.get_parent() !== overflowTray()._content, `${builtIn} not swept`);
         settings().set_string('position', 'left');
         await sleep(300);
         eq(late.menu._boxPointer._arrowSide, St.Side.LEFT, 'arrow follows the position');
@@ -426,58 +442,61 @@ export const run = harness(async () => {
         ok(early.container.get_parent() === P()._rightBox && late.container.get_parent() === P()._rightBox, 'back on the bar');
         settings().set_boolean('overflow-tray', true);
         await sleep(300);
-        eq(late.container.get_parent(), inst()._tray._content, 'swept again');
+        eq(late.container.get_parent(), overflowTray()._content, 'swept again');
         await disable();
         eq(late.container.get_parent(), P()._rightBox, 'restored on disable');
     });
     await test('tray: arrow opens the popup on the inside; an indicator inside keeps its own menu', async () => {
         for (const pos of POSITIONS) {
-            const f = addFake(), E = await fresh({position: pos}), btn = E._tray._button;
+            const f = addFake();
+            await fresh({position: pos});
+            const btn = overflowTray()._button;
             await sleep(300);
             await click(...centre(btn));
             await sleep(500);
-            ok(E._tray.isOpen, `open ${pos}`);
-            ok(onInside(pos, rect(E._tray._popup), rect(btn)), `tray popup on the inside ${pos}`);
+            ok(overflowTray().isOpen, `open ${pos}`);
+            ok(onInside(pos, rect(overflowTray()._popup), rect(btn)), `tray popup on the inside ${pos}`);
             await click(...centre(f));
             await sleep(500);
             ok(f.menu.isOpen, `indicator menu opens inside the popup ${pos}`);
-            ok(E._tray.isOpen, 'tray stays open (non-modal)');
+            ok(overflowTray().isOpen, 'tray stays open (non-modal)');
             closeMenu(f.menu);
             await sleep(200);
             await click(...centre(btn));
             await sleep(500);
-            ok(!E._tray.isOpen, `closed by the second click ${pos}`);
+            ok(!overflowTray().isOpen, `closed by the second click ${pos}`);
             f.destroy();
         }
     });
     await test('tray: arrow hidden while empty, shown with an indicator, hidden again', async () => {
-        const E = await fresh();
-        ok(!E._tray._button.visible);
+        await fresh();
+        ok(!overflowTray()._button.visible);
         const f = addFake();
         await sleep(300);
-        ok(E._tray._button.visible);
+        ok(overflowTray()._button.visible);
         f.destroy();
         await sleep(300);
-        ok(!E._tray._button.visible);
+        ok(!overflowTray()._button.visible);
     });
 
     // ------------------------------------------------------------------ clock bubble
     await test('clock bubble: after 1.5 s, on the inside, hides on unhover; none when switched off', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos}), clock = P().statusArea.dateMenu;
+            await fresh({position: pos});
+            const clock = P().statusArea.dateMenu;
             await move(...centre(clock), 1000);
-            ok(!E._bubble._popup.visible, `not at 1 s ${pos}`);
+            ok(!clockBubble()._popup.visible, `not at 1 s ${pos}`);
             await sleep(1500);
-            ok(E._bubble._popup.visible, `shown ${pos}`);
-            eq(E._bubble._popup._arrowSide, side(pos));
-            eq(E._bubble._label.text, clock._clockDisplay.text);
-            ok(onInside(pos, rect(E._bubble._popup), rect(clock)), `bubble on the inside ${pos}`);
+            ok(clockBubble()._popup.visible, `shown ${pos}`);
+            eq(clockBubble()._popup._arrowSide, side(pos));
+            eq(clockBubble()._label.text, clock._clockDisplay.text);
+            ok(onInside(pos, rect(clockBubble()._popup), rect(clock)), `bubble on the inside ${pos}`);
             await parkPointer(200);
-            ok(!E._bubble._popup.visible, `hidden on unhover ${pos}`);
+            ok(!clockBubble()._popup.visible, `hidden on unhover ${pos}`);
         }
-        const E = await fresh({'clock-bubble': false});
+        await fresh({'clock-bubble': false});
         await move(...centre(P().statusArea.dateMenu), 2500);
-        ok(!E._bubble, 'no bubble when switched off');
+        ok(!clockBubble(), 'no bubble when switched off');
         await parkPointer();
     });
     await test('clock bubble: not shown while the calendar is open', async () => {
@@ -485,7 +504,7 @@ export const run = harness(async () => {
         await click(...centre(P().statusArea.dateMenu));
         await sleep(2500);
         ok(P().statusArea.dateMenu.menu.isOpen, 'calendar opens');
-        ok(!inst()._bubble._popup.visible);
+        ok(!clockBubble()._popup.visible);
         closeMenu(P().statusArea.dateMenu.menu);
     });
 });

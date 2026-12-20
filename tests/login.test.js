@@ -5,8 +5,11 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import Clutter from 'gi://Clutter';
 
-import {harness, startup, test, ok, eq, near, inst, sleep, screenshot, visiblePx, defer, move, button, click, centre, W, clientWindow, pointAt,
-    resizeStrip, thickness, rect, uiScale, dashIcons, span, skip, hasExtension, addIndicator, label} from './lib.js';
+import {
+    harness, startup, test, ok, eq, near, inst, sleep, screenshot, visiblePx, defer, move, button, click, centre, W,
+    clientWindow, pointAt, resizeStrip, thickness, rect, uiScale, dashIcons, span, skip, hasExtension, addIndicator, label,
+    barActor, ourDash, overflowTray, dragCover, slidOut, edgeDir, settings
+} from './lib.js';
 
 const DOCK = 'ubuntu-dock@ubuntu.com';
 const overviewDashGone = () => {
@@ -21,7 +24,7 @@ export const run = harness(async () => {
         ok(startup.enabledKey, 'One Bar is in enabled-extensions (the preset keyfile)');
         eq(startup.state, 1, `enabled by the shell at startup, state ${startup.state}: ${startup.error}`);
         ok(startup.obj && inst() === startup.obj, 'the instance the shell enabled at startup is the one running (no test enabled it again)');
-        ok(startup.panelOut && inst()._bar.mapped && !startup.startingUp, 'the bar replaced the panel when the startup animation finished');
+        ok(startup.panelOut && barActor().mapped && !startup.startingUp, 'the bar replaced the panel when the startup animation finished');
         // GNOME 51 starts every session in the overview (50 on Ubuntu starts on the desktop): then the bar was enabled
         // while the startup overview ran, and has to hold up there.
         const gs = global.settings;   // 51 dropped the key and always starts in the overview; 50 follows it (Ubuntu's schema override: false)
@@ -33,7 +36,7 @@ export const run = harness(async () => {
             Main.overview.hide();
         }
         await sleep(1500);
-        ok(inst()._slidOut && visiblePx('right') === 1, 'auto-hidden');
+        ok(slidOut() && visiblePx('right') === 1, 'auto-hidden');
         const qs = Main.panel.statusArea.quickSettings, camera = qs._camera;
         ok(camera && qs._indicators.contains(camera), 'indicators exist by now');
         camera.show();
@@ -87,14 +90,14 @@ export const run = harness(async () => {
         eq(power.visible, toggle.visible, 'follows it');
     });
     await test('login: Show Apps follows Activities at the start of the bar and opens and closes the app grid', async () => {
-        const E = inst(), apps = E._dash.showAppsButton;
-        eq(E._bar.get_children().indexOf(E._dash._showAppsIcon), 1, 'Show Apps follows Activities (the left box) in the bar');
-        eq(E._edgeDir, [1, 0], 'right bar from the preset');
-        const act = span('right', Main.panel.statusArea.activities.container), appsSpan = span('right', E._dash._showAppsIcon);
-        near(act[0], rect(E._bar)[1], 8, 'Activities at the top of a right bar');
+        const apps = ourDash().showAppsButton;
+        eq(barActor().get_children().indexOf(ourDash()._showAppsIcon), 1, 'Show Apps follows Activities (the left box) in the bar');
+        eq(edgeDir(), [1, 0], 'right bar from the preset');
+        const act = span('right', Main.panel.statusArea.activities.container), appsSpan = span('right', ourDash()._showAppsIcon);
+        near(act[0], rect(barActor())[1], 8, 'Activities at the top of a right bar');
         ok(appsSpan[0] >= act[1] && appsSpan[0] - act[1] < 40, `Show Apps right below Activities: ${act} ${appsSpan}`);
         const icons = dashIcons();
-        ok(icons.length === 2 && span('right', icons[0])[0] < rect(E._bar)[1] + 400, 'favourites packed at the start');
+        ok(icons.length === 2 && span('right', icons[0])[0] < rect(barActor())[1] + 400, 'favourites packed at the start');
         await move(W - 1, 300, 600);   // reveal the auto-hidden bar, then click Show Apps like a user
         await click(...centre(apps));
         await sleep(1000);
@@ -104,30 +107,29 @@ export const run = harness(async () => {
         ok(!Main.overview.visible, 'closed again');
     });
     await test('login: the font/system icons color reaches the icons in the session\'s own theme too (Yaru forces its icons\' color)', async () => {
-        const E = inst(), qs = Main.panel.statusArea.quickSettings, icon = addIndicator('fakeLogin');
+        const qs = Main.panel.statusArea.quickSettings, icon = addIndicator('fakeLogin');
         const fg = a => a.get_theme_node().get_foreground_color().to_string();
-        const icons = () => [label(), qs._system._indicator, E._tray?._icon ?? label(), E._dash._showAppsIcon.icon].map(fg);
+        const icons = () => [label(), qs._system._indicator, overflowTray()?._icon ?? label(), ourDash()._showAppsIcon.icon].map(fg);
         const privacy = [qs._camera, qs._volumeInput].map(i => i.get_children().find(c => c.has_style_class_name('privacy-indicator'))).filter(Boolean);
         await sleep(500);
         const theme = icons();
-        defer(() => E._settings.reset('text-color'));
-        E._settings.set_string('text-color', '#00ff00');
+        defer(() => settings().reset('text-color'));
+        settings().set_string('text-color', '#00ff00');
         await sleep(500);
         eq([...new Set(icons())], ['#00ff00ff'], 'all of them');
-        ok(E._tray._content.contains(icon) && fg(icon) !== '#00ff00ff', 'not in the tray');
+        ok(overflowTray()._content.contains(icon) && fg(icon) !== '#00ff00ff', 'not in the tray');
         ok(privacy.length && privacy.every(a => fg(a) === '#ff7800ff'), `the privacy indicators are orange (${privacy.map(fg)})`);
-        E._settings.reset('text-color');
+        settings().reset('text-color');
         await sleep(500);
         eq(icons(), theme, 'the theme again');
     });
     await test('login: thickness 32 can be dragged thicker over a client window, and the icons grow', async () => {
-        const E = inst();
         await clientWindow();
-        const icon = E._dash.iconSize;
+        const icon = ourDash().iconSize;
         ok(icon >= 16 && icon < 32, `icons at 32 px: ${icon}`);
         await move(...pointAt('right', 1), 100);   // the sliver reveals the hidden bar
         await sleep(500);
-        ok(!E._slidOut, 'revealed');
+        ok(!slidOut(), 'revealed');
         await move(...resizeStrip('right', 600, 32), 100);
         await button(Clutter.BUTTON_PRIMARY, true);
         for (const d of [40, 60, 90])
@@ -135,7 +137,7 @@ export const run = harness(async () => {
         eq(thickness('right'), 90 * uiScale(), 'thicker over the window');
         await button(Clutter.BUTTON_PRIMARY, false);
         await sleep(600);
-        ok(E._dash.iconSize > icon + 30, `icons grew: ${icon} -> ${E._dash.iconSize}`);
-        ok(!E._dragCover, 'drag over');
+        ok(ourDash().iconSize > icon + 30, `icons grew: ${icon} -> ${ourDash().iconSize}`);
+        ok(!dragCover(), 'drag over');
     });
 }, true);

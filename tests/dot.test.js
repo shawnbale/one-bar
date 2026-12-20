@@ -5,10 +5,12 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
-import {harness, test, ok, eq, near, defer, fresh, disable, enable, ext, inst, sleep, rect, centre, isVertical, snapshot, same, setPref,
-    addFake, panel, click, move, parkPointer, pressKey, closeMenu, liveHandlers, liveSources, visiblePx, sliver, clock, label, dot, boxes,
-    row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, side, POSITIONS, H, W}
-    from './lib.js';
+import {
+    harness, test, ok, eq, near, defer, fresh, disable, enable, ext, sleep, rect, centre, isVertical, snapshot, same, setPref,
+    addFake, panel, click, move, parkPointer, pressKey, closeMenu, liveHandlers, liveSources, visiblePx, sliver, clock, label,
+    dot, boxes, row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, side, POSITIONS, H, W, barActor,
+    overflowTray, barSide, boxWrappers, undoSize
+} from './lib.js';
 
 const mkSource = title => {
     const s = new MessageTray.Source({title, iconName: 'dialog-information-symbolic'});
@@ -23,7 +25,7 @@ function sane(pos, before, msg) {
     const v = isVertical(pos);
     natural(v, msg);
     if (v) {
-        const [bx, , bw] = rect(inst()._bar), [x, y, w, h] = rect(dot()), [, ty, , th] = rect(label());
+        const [bx, , bw] = rect(barActor()), [x, y, w, h] = rect(dot()), [, ty, , th] = rect(label());
         near(rect(label())[2], before.width, 1, `${msg}: text width`);
         eq(lines(), before.lines, `${msg}: lines`);
         if (dot().visible) {
@@ -66,7 +68,7 @@ export const run = harness(async () => {
     });
     await test('the wrappers hold the boxes with expand flags false on both axes, and stay so while an expanding child shows', async () => {
         await fresh({position: 'left', 'clock-bubble': false, 'overflow-tray': false});
-        const flags = () => inst()._wraps.map(w => [w.x_expand, w.y_expand, w.get_children().length]);
+        const flags = () => boxWrappers().map(w => [w.x_expand, w.y_expand, w.get_children().length]);
         eq(flags(), [[false, false, 1], [false, false, 1], [false, false, 1]], 'wrapper flags');
         const [, t] = addExpanding('right');
         await sleep(400);
@@ -84,7 +86,7 @@ export const run = harness(async () => {
             mid.add_child(icon);
             defer(() => (icon.destroy(), kids.forEach(k => mid.add_child(k))));
             await sleep(400);
-            const v = isVertical(pos), [a, b] = [mid, icon].map(x => rect(x)), t = rect(inst()._bar);
+            const v = isVertical(pos), [a, b] = [mid, icon].map(x => rect(x)), t = rect(barActor());
             near(a[v ? 2 : 3], 48, 1, 'the box across the bar');
             near(b[v ? 0 : 1] + b[v ? 2 : 3] / 2, t[v ? 0 : 1] + 24, 1.5, 'the icon centred across the bar');
         });
@@ -151,7 +153,7 @@ export const run = harness(async () => {
                 await click(...centre(a));
                 await sleep(500);
                 ok(a.menu.isOpen, `${name} menu opens`);
-                const [mx, my, mw, mh] = rect(a.menu._boxPointer), [bx, by, bw, bh] = rect(inst()._bar);
+                const [mx, my, mw, mh] = rect(a.menu._boxPointer), [bx, by, bw, bh] = rect(barActor());
                 const ok1 = {left: mx >= bx + bw - 1, right: mx + mw <= bx + 1, top: my >= by + bh - 1, bottom: my + mh <= by + 1}[pos];
                 ok(ok1, `${name} menu ${[mx, my, mw, mh].map(Math.round)} on the inner side of the bar ${[bx, by, bw, bh].map(Math.round)}`);
                 ok(mx >= 0 && my >= 0 && mx + mw <= W + 1 && my + mh <= H + 1, `${name} menu on screen`);
@@ -215,20 +217,19 @@ export const run = harness(async () => {
             const f1 = addFake('right');
             notify(mkSource('A'));
             await sleep(800);
-            const E = inst();
-            ok(E._tray._content.contains(f1.container), 'first fake swept');
-            await click(...centre(E._tray._button));
+            ok(overflowTray()._content.contains(f1.container), 'first fake swept');
+            await click(...centre(overflowTray()._button));
             await sleep(500);
-            ok(E._tray.isOpen, 'tray open');
+            ok(overflowTray().isOpen, 'tray open');
             const f2 = addFake('right');
             await sleep(600);
-            ok(E._tray._content.contains(f2.container), 'late fake swept');
+            ok(overflowTray()._content.contains(f2.container), 'late fake swept');
             const [x, y] = centre(f2);
             ok(f2.contains(global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y)), 'late fake reachable');
             sane(pos, before[pos], 'tray open');
-            E._tray._toggle();
+            overflowTray()._toggle();
             await sleep(400);
-            ok(!E._tray.isOpen, 'closed');
+            ok(!overflowTray().isOpen, 'closed');
             await disable();
             ok(panel()._rightBox.contains(f1.container) && panel()._rightBox.contains(f2.container), 'disable gives them back');
             await enable();
@@ -238,7 +239,7 @@ export const run = harness(async () => {
     // ---- 6. keyboard
     await test('Tab and Ctrl+Alt+Tab with the dot shown reach every stop in the wrapped boxes', async () => {
         for (const pos of ['left', 'bottom']) {
-            const E = await fresh({position: pos, 'clock-bubble': false, 'overflow-tray': false});
+            await fresh({position: pos, 'clock-bubble': false, 'overflow-tray': false});
             notify(mkSource('A'));
             await sleep(600);
             const f = addFake('right');
@@ -248,7 +249,7 @@ export const run = harness(async () => {
             const stops = [];
             for (let i = 0; i < 14; i++) {
                 const k = global.stage.key_focus;
-                ok(k && E._bar.contains(k) && k.mapped, `${pos}: stop ${i} mapped inside the bar: ${k}`);
+                ok(k && barActor().contains(k) && k.mapped, `${pos}: stop ${i} mapped inside the bar: ${k}`);
                 stops.push(k);
                 await pressKey(Clutter.KEY_Tab);
             }
@@ -271,8 +272,8 @@ export const run = harness(async () => {
         let undo0;
         for (let i = 0; i < 20; i++) {
             await fresh({position: POSITIONS[i % 4], 'clock-bubble': i % 3 === 0});
-            undo0 ??= inst()._undo.length;
-            eq(inst()._undo.length, undo0, `undo stack size, cycle ${i}`);
+            undo0 ??= undoSize();
+            eq(undoSize(), undo0, `undo stack size, cycle ${i}`);
             dot().visible = i % 2 === 0;
             await sleep(100);
             dot().visible = i % 2 === 1;
@@ -385,7 +386,7 @@ export const run = harness(async () => {
             for (const pos of ['left', 'top', 'right', 'bottom', 'left']) {
                 setPref('position', pos);
                 await sleep(400);
-                eq(inst()._side, side(pos), `the bar moved ${pos}`);
+                eq(barSide(), side(pos), `the bar moved ${pos}`);
             }
         } finally {
             await disable();
@@ -405,7 +406,7 @@ export const run = harness(async () => {
             for (const pos of ['left', 'top', 'right', 'bottom', 'left']) {
                 setPref('position', pos);
                 await sleep(400);
-                eq(inst()._side, side(pos), `the bar moved ${pos}`);
+                eq(barSide(), side(pos), `the bar moved ${pos}`);
             }
         } finally {
             await disable();
@@ -428,7 +429,7 @@ export const run = harness(async () => {
         for (const s of [2, 3, 1]) {
             ctx.scale_factor = s;
             await sleep(900);
-            const [bx, , bw] = rect(inst()._bar), [x, , w, h] = rect(dot()), [, , , th] = rect(label()), [, , , ch] = rect(clock());
+            const [bx, , bw] = rect(barActor()), [x, , w, h] = rect(dot()), [, , , th] = rect(label()), [, , , ch] = rect(clock());
             near(bw, 48 * s, 1, `@${s}: bar thickness`);
             ok(w > 0 && x >= bx - .5 && x + w <= bx + bw + .5, `@${s}: dot inside the bar (${x}+${w} in ${bx}+${bw})`);
             near(ch, th + h + gap(), 1.5, `@${s}: clock = text + dot + gap`);
