@@ -1,9 +1,7 @@
-# One Bar
+## What
 
-A GNOME Shell extension for GNOME 50 and 51 that merges the top panel and the dock into one bar on any screen edge
-(top, bottom, left or right; left by default). The bar holds, in order: Activities, Show Apps, your app icons, then
-the clock, an overflow tray for third-party indicators and the quick settings, ending in the power glyph. It can hide
-itself when the pointer leaves it, and you can set its size, colors and monitor.
+A no-frills GNOME Shell extension that merges the top panel and the dash into one Windows-like taskbar on any screen edge. 
+Built to be easily audited, with a focus on stability and security.
 
 Disable Ubuntu Dock or Dash to Dock while you use it, or you get a second dock. The two color items in the menu need
 `gjs` with GTK 4 and libadwaita installed.
@@ -12,9 +10,9 @@ How each feature behaves: [docs/USAGE.md](docs/USAGE.md).
 
 ## Install
 
-Open [extensions.gnome.org](https://extensions.gnome.org) and search for "One Bar", or search for it in the
+Open [extensions.gnome.org](https://extensions.gnome.org) and search for "one-bar", or search for it in the
 Extension Manager app, and turn it on there.
-<!-- EGO: put the direct link to the One Bar page here once it is published -->
+<!-- EGO: put the direct link to the one-bar page here once it is published -->
 
 To install from source instead, see [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -48,7 +46,7 @@ down, and tests that fail without the change are written before the change.
   the GLib timers, the Shell's top-level actors and the panel's state before and after. A run also fails if a GLib
   source is removed twice.
 - **Reach.** The extension uses no network, reads and writes no files, and does not touch the clipboard. It has no
-  telemetry. One Bar's own code writes only its own GSettings. The stock parts it uses also write: GTK's color dialog
+  telemetry. one-bar's own code writes only its own GSettings. The stock parts it uses also write: GTK's color dialog
   keeps its recent custom colors (`org.gtk.gtk4.Settings.ColorChooser`), the reused Dash writes the favourite apps, and
   the stock app grid then rewrites its layout.
 - **One subprocess.** The color picker (`gjs -m picker/color-picker.js`) starts only when you choose a color item. It runs
@@ -75,6 +73,14 @@ distributions: Fedora, Ubuntu, Debian, openSUSE and Arch.
 - `tests/vm.sh` creates, updates and runs the five GNOME 51 virtual machines.
 
 Details: [docs/TESTING.md](docs/TESTING.md).
+
+## Supported distros and GNOME versions
+
+In-scope support is currently provided to the branches with GNOME 50 or GNOME 51 for the following distros: Ubuntu (26.04/26.10), Debian (testing), 
+Fedora (45), Arch, and OpenSUSE (Tumbleweed). EPEL support may be added in the future. NO support will be provided for derivatives or other distros
+To keep the maintenance burden manageable, the oldest supported GNOME version going forward will generally be the version used in
+either the latest Ubuntu LTS or latest Debian (stable).
+
 
 ## More
 
