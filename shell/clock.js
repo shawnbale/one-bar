@@ -90,8 +90,8 @@ export class Clock {
     // stripped. Nothing is written when the text is equal: it would only re-enter that handler.
     _fitText(clock, vertical) {
         const label = clock._clockDisplay;
-        const stock = clock._clock.clock;
-        const stockBare = stock.replaceAll(FIGURE_SPACE, '');
+        const stock = clock._clock?.clock;   // (another extension may have removed the stock clock object)
+        const stockBare = stock?.replaceAll(FIGURE_SPACE, '');
         const shown = this._textToShow(label.text, stock, stockBare, vertical);
         // A writer that undoes our write on notify::text would loop for ever, each notify after the last write
         // returned.

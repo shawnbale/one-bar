@@ -13,7 +13,7 @@ import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js'
 import {
     harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources, liveHandlers, liveSources,
-    panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets, barActor, ourDash, barMenu, overflowTray, clockBubble,
+    boxes, panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets, barActor, ourDash, barMenu, overflowTray, clockBubble,
     dragCover, slidOut, pickColor, undoSize, patchUndoDo, failDoAt, undoErrors, bar, registrations, failRegistrationAt,
     throwingUndos, prefs, shellModule
 } from './lib.js';
@@ -435,11 +435,13 @@ export const run = harness(async () => {
             }), () => delete panel().statusArea.dateMenu.menu.connectObject]]) {
             await fresh({'auto-hide': true, [key]: false});
             await sleep(300);
-            // The bar is on, so its own geometry moves: compare what the tray and the bubble touch.
-            const traces = () => {
-                const {boxKids, uiKids, tracked, arrows} = snapshot();
-                return {boxKids, uiKids, tracked, arrows};
-            };
+            // Only what the tray and the bubble touch. (Not snapshot(): the bar is on, so its own geometry moves, and the
+            // stock panel, off the stage now, cannot be measured: St logs an error.)
+            const traces = () => ({
+                boxKids: boxes().map(box => box.get_children().map(child => child.name || child.constructor.name)),
+                uiKids: Main.uiGroup.get_n_children(), tracked: Main.layoutManager._trackedActors.length,
+                arrows: Object.entries(panel().statusArea).map(([role, area]) => [role, area.menu?._boxPointer?._arrowSide]),
+            });
             const base = traces(), handlers = liveHandlers(...watched()), real = settings().get_boolean;
             // The setting is read as on only inside this test's own _apply() calls: a throw in the 'changed' handler
             // would be logged as an error.
