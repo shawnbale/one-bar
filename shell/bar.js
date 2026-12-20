@@ -2,7 +2,6 @@
 // The bar: the one actor that replaces the panel and the dock, and the Shell parts it moves into itself.
 // What it changes in the Shell and which private internals it uses: docs/INTERNALS.md.
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -17,6 +16,8 @@ import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
 import {reparent, uiScale} from './actors.js';
 import {ClockBubble} from './clockBubble.js';
+import {cssColor} from './colors.js';
+import {ColorPicker} from './colorPicker.js';
 import {OverflowTray} from './overflowTray.js';
 import {Placement, Thickness} from './placement.js';
 import {UndoStack} from './undoStack.js';
@@ -28,11 +29,6 @@ const HIDE_DELAY_MS = 600;  // pointer must have left the bar this long before a
 const PANEL_EM = 2.2;   // the theme's panel height in em (Yaru: #panel {height: 2.2em})
 const MIN_PX = 32, MAX_PX = 128;   // bar thickness range in logical px (the schema's range)
 const GRAB_PX = 4;          // logical px of the bar's inner edge that start a thickness drag
-// A color setting as an `rgba()` St takes in an inline style (it drops 8-digit hex); '' if it is no color.
-const cssColor = s => {
-    const [ok, c] = Cogl.Color.from_string(s);
-    return ok ? `rgba(${c.red},${c.green},${c.blue},${c.alpha / 255})` : '';
-};
 const COLORS = {'panel-color': 'Panel color', 'text-color': 'Font/system icons color'};   // setting -> menu text and picker title
 
 // The stock menu toggles itself on Return, Space and the arrow facing away from the edge pressed on its source actor (50: a
@@ -47,12 +43,12 @@ class BarMenu extends PopupMenu.PopupMenu {
 export class Bar {
     constructor({settings, path}) {
         this._settings = settings;
-        this._path = path;
         this._undo = new UndoStack(this);
         this._thickness = new Thickness(settings, () => this._apply());
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier build.)
         this._dash = this._menu = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
-            this._picker = this._menuKey = null;
+            this._menuKey = null;
+        this._colorPicker = new ColorPicker(path);
         this._clockWrites = this._clockSince = 0;
         this._placement = new Placement();   // no edge until _apply() finds a monitor
     }
@@ -125,7 +121,7 @@ export class Bar {
         // Registered before the signal handlers and the _apply undo, so it runs after both: anything they
         // arm (undoing the tray can change key focus) is cleared here.
         this._undo.add(() => (this._hideTimer && GLib.Source.remove(this._hideTimer), this._hideTimer = null));
-        this._undo.add(() => (this._picker?.force_exit(), this._picker = null));   // (nothing is written after disable())
+        this._undo.add(() => this._colorPicker.destroy());
         this._undo.add(() => this._paint(false));   // (runs after _setOrientation(false), which paints once more)
         this._undo.do(() => this._buildMenu(), () => {
             // Only switch items are bound: 'state', and by bind() also 'sensitive' (the key's writability).
@@ -274,7 +270,7 @@ export class Bar {
         this._undo.run();
         // Nothing that is destroyed or disconnected may stay reachable.
         this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._menu = this._tray =
-            this._bubble = this._hideTimer = this._dragCover = this._picker = this._privacyIndicators =
+            this._bubble = this._hideTimer = this._dragCover = this._colorPicker = this._privacyIndicators =
             this._positionItems = this._monitorItems = this._monitorSubmenu = this._placement = this._thickness = null;
     }
 
@@ -400,21 +396,15 @@ export class Bar {
         menu.actor.connect('captured-event', (_actor, e) => (e.type() === KEY_PRESS && (this._menuKey = e.get_key_symbol()), Clutter.EVENT_PROPAGATE));
     }
 
-    // GTK's color dialog in a helper process, starting from the chosen color, else the theme's. One at a time. Its result is dropped
-    // when it comes after disable() or a newer choice, and when it is no color (cancelled: it prints nothing).
+    // GTK's color dialog, starting from the chosen color, else the theme's.
     _pick(key, title) {
-        this._picker?.force_exit();
         const panel = key === 'panel-color', bar = this._bar, inOverview = bar.has_style_pseudo_class('overview');
         inOverview && bar.remove_style_pseudo_class('overview');   // (the theme's look in the overview is transparent: ask for the one outside it)
         const theme = panel ? bar.get_theme_node().get_background_color()
             : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
         inOverview && bar.add_style_pseudo_class('overview');
-        const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this._path}/picker/color-picker.js`, title, panel ? 'alpha' : '',
-            cssColor(this._settings.get_string(key)) || cssColor(theme.to_string())], Gio.SubprocessFlags.STDOUT_PIPE);
-        picker.communicate_utf8_async(null, null, (_picker, res) => {
-            const color = cssColor(picker.communicate_utf8_finish(res)[1].trim());
-            this._picker === picker && color && this._settings.set_string(key, color);
-        });
+        this._colorPicker.choose(title, panel, cssColor(this._settings.get_string(key)) || cssColor(theme.to_string()),
+            color => this._settings.set_string(key, color));
     }
 
     // (Re)build the "Show on" items: Primary display ('') and one per connected monitor, like Position's.

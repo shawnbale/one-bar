@@ -325,7 +325,7 @@ export function setLiveThickness(t) {
 export const applySettings = () => bar()._apply();
 export const paintBar = () => bar()._paint();
 export const pickColor = (key, title) => bar()._pick(key, title);
-export const colorPicker = () => bar()._picker;
+export const colorPicker = () => bar()._colorPicker._picker;
 export const stageEvent = event => bar()._onStageEvent(global.stage, event);
 export const placeLabel = item => bar()._placeLabel(item);
 export const positionItems = () => bar()._positionItems;
