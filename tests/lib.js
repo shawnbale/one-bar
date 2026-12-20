@@ -162,6 +162,36 @@ export const panel = () => Main.panel;
 export const monitor = () => Main.layoutManager.primaryMonitor;
 export const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 const module = file => import(ext().dir.get_child(file).get_uri());
+// Replaces UndoStack.prototype.do (every undoable change of enable() goes through it, or through on()) by
+// `fn(register, change, undo)`: `register(change, undo)` does what the stock method does. Returns the function that puts it back.
+export async function patchUndoDo(fn) {
+    const {UndoStack} = await module('shell/undoStack.js'), real = UndoStack.prototype.do;
+    UndoStack.prototype.do = function (change, undo) {
+        return fn((c, u) => real.call(this, c, u), change, undo);
+    };
+    return () => (UndoStack.prototype.do = real);
+}
+// The errors of undos that fail from now on, until the test ends (not logged: run.sh fails on a logged error).
+export async function undoErrors() {
+    const {UndoStack} = await module('shell/undoStack.js'), real = UndoStack.report, errors = [];
+    UndoStack.report = e => errors.push(String(e));
+    defer(() => (UndoStack.report = real));
+    return errors;
+}
+// The `step`-th undoable change counted from now (1-based) throws 'injected': before its change runs (its undo is registered
+// first, as always), or right after it with `after`. Returns the function that stops it.
+export function failDoAt(step, after = false) {
+    let n = 0;
+    return patchUndoDo((register, change, undo) => {
+        if (++n !== step)
+            return register(change, undo);
+        if (after)
+            register(change, undo);
+        else
+            register(() => {}, undo);
+        throw new Error('injected');
+    });
+}
 // The classes of the optional widgets: {OverflowTray, ClockBubble}.
 export const widgets = async () => ({...await module('shell/overflowTray.js'), ...await module('shell/clockBubble.js')});
 export const side = n => St.Side[n.toUpperCase()];
@@ -299,7 +329,7 @@ export const monitorSubmenu = () => inst()._monitorSubmenu;
 export const panelBoxes = () => inst()._boxes;
 export const boxWrappers = () => inst()._wraps;
 export const hideTimer = () => inst()._hideTimer;
-export const undoSize = () => inst()._undo.length;
+export const undoSize = () => inst()._undo.size;
 
 // Disable (if needed), preset the settings, enable, park the pointer mid-screen. Returns the instance.
 export async function fresh(over = {}) {

@@ -9,7 +9,7 @@ import {
     harness, test, ok, eq, near, defer, fresh, disable, enable, ext, sleep, rect, centre, isVertical, snapshot, same, setPref,
     addFake, panel, click, move, parkPointer, pressKey, closeMenu, liveHandlers, liveSources, visiblePx, sliver, clock, label,
     dot, boxes, row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, side, POSITIONS, H, W, barActor,
-    overflowTray, barSide, boxWrappers, undoSize
+    overflowTray, barSide, boxWrappers, undoSize, failDoAt, undoErrors
 } from './lib.js';
 
 const mkSource = title => {
@@ -34,14 +34,6 @@ function sane(pos, before, msg) {
             ok(!pad().visible, `${msg}: spacer hidden`);
         }
     }
-}
-
-// Errors logged from now on, until the test ends.
-function logged() {
-    const errors = [], real = globalThis.logError;
-    globalThis.logError = e => errors.push(String(e));
-    defer(() => (globalThis.logError = real));
-    return errors;
 }
 
 export const run = harness(async () => {
@@ -296,27 +288,20 @@ export const run = harness(async () => {
         await fresh({position: 'left'});
         await disable();
         await sleep(300);
-        const base = snapshot(), proto = Object.getPrototypeOf(ext().stateObj), realDo = proto._do, realLog = globalThis.logError, logged = [];
-        globalThis.logError = (e, ...a) => (logged.push(String(e)), realLog(e, ...a));
-        defer(() => ((proto._do = realDo), (globalThis.logError = realLog)));
+        const base = snapshot(), logged = await undoErrors();
+        let restore = () => {};
+        defer(() => restore());
         setPref('position', 'left');
         let step = 1;
         for (; ; step++) {
-            let n = 0;
-            proto._do = function (change, undo) {
-                if (++n !== step)
-                    return realDo.call(this, change, undo);
-                this._undo.push(undo);
-                change();
-                throw new Error('injected');
-            };
+            restore = await failDoAt(step, true);
             let thrown = null;
             try {
                 ext().stateObj.enable();
             } catch (e) {
                 thrown = e.message;
             }
-            proto._do = realDo;
+            restore();
             if (thrown === null) {
                 ext().stateObj.disable();
                 break;
@@ -342,7 +327,7 @@ export const run = harness(async () => {
         g.destroy();
         notify(mkSource('A'));
         await sleep(400);
-        const errors = logged();
+        const errors = await undoErrors();
         panel().statusArea.activities.destroy();
         for (const p of ['bottom', 'left', 'top', 'right']) {
             setPref('position', p);
@@ -362,7 +347,7 @@ export const run = harness(async () => {
         for (const [what, change] of Object.entries(cases)) {
             await fresh({position: 'bottom', 'clock-bubble': false});
             await disable();
-            const restore = change(), errors = logged();
+            const restore = change(), errors = await undoErrors();
             try {
                 await enable();
                 for (const p of ['left', 'bottom']) {
@@ -380,7 +365,7 @@ export const run = harness(async () => {
         await disable();
         const r = row(), base = snapshot();
         await fresh({position: 'bottom', 'clock-bubble': false});
-        const errors = logged();
+        const errors = await undoErrors();
         clock().remove_child(r);
         try {
             for (const pos of ['left', 'top', 'right', 'bottom', 'left']) {
@@ -400,7 +385,7 @@ export const run = harness(async () => {
         await disable();
         const label = clock()._clockDisplay, parent = label.get_parent(), at = parent.get_children().indexOf(label), base = snapshot();
         await fresh({position: 'bottom', 'clock-bubble': false});
-        const errors = logged();
+        const errors = await undoErrors();
         parent.remove_child(label);
         try {
             for (const pos of ['left', 'top', 'right', 'bottom', 'left']) {
@@ -441,7 +426,7 @@ export const run = harness(async () => {
     await test("the clock's spacer, then its dot, destroyed while enabled: edge changes and text changes do not throw", async () => {
         for (const part of [pad, dot]) {
             await fresh({position: 'left', 'clock-bubble': false});
-            const errors = logged();
+            const errors = await undoErrors();
             part().destroy();
             for (const p of ['bottom', 'left']) {
                 setPref('position', p);

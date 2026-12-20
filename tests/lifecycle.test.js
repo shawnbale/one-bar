@@ -13,7 +13,7 @@ import {
     harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources, liveHandlers, liveSources,
     panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets, barActor, ourDash, barMenu, overflowTray, clockBubble,
-    dragCover, slidOut, pickColor, hideTimer, undoSize
+    dragCover, slidOut, pickColor, hideTimer, undoSize, patchUndoDo, failDoAt, undoErrors
 } from './lib.js';
 
 const watched = () => [Main.layoutManager.panelBox, panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
@@ -152,16 +152,10 @@ export const run = harness(async () => {
 
     // A throw during enable() or in an undo must not leave the stock panel stranded. The Shell puts a
     // failed extension in ERROR state, so these call the extension object directly.
-    const captureErrors = () => {
-        const errors = [], real = globalThis.logError;
-        globalThis.logError = (e, msg) => errors.push(`${msg ?? ''} ${e.message}`);
-        defer(() => (globalThis.logError = real));
-        return errors;
-    };
     await test('a throw early in enable() rolls the shell back to exactly how it was', async () => {
         await fresh();
         await disable();
-        const base = snapshot(), realAddChrome = Main.layoutManager.addChrome, errors = captureErrors();
+        const base = snapshot(), realAddChrome = Main.layoutManager.addChrome, errors = await undoErrors();
         let thrown = false;
         Main.layoutManager.addChrome = () => {
             Main.layoutManager.addChrome = realAddChrome;
@@ -209,13 +203,16 @@ export const run = harness(async () => {
     await test('a throwing undo during disable() still puts Main.panel back into panelBox', async () => {
         await fresh();
         await disable();
-        const base = snapshot(), dash = Main.overview.dash, errors = captureErrors();
+        const base = snapshot(), dash = Main.overview.dash, errors = await undoErrors();
         await fresh();
         defer(() => {
             delete dash.set;
             dash.set({visible: true, height: -1});
         });
-        dash.set = () => {
+        const set = dash.set;
+        dash.set = function (props) {   // the undo shows the dash again; the Shell's own state-change handler hides it
+            if (!props.visible)
+                return set.call(this, props);
             delete dash.set;
             throw new Error('injected undo');
         };
@@ -243,26 +240,19 @@ export const run = harness(async () => {
         await fresh();
         await disable();
         await sleep(300);
-        const base = snapshot(), proto = Object.getPrototypeOf(ext().stateObj), realDo = proto._do, realLog = globalThis.logError;
-        const logged = [];
-        globalThis.logError = (e, ...a) => (logged.push(String(e)), realLog(e, ...a));   // disable() logs an undo that throws
-        defer(() => ((proto._do = realDo), (globalThis.logError = realLog)));
+        const base = snapshot(), logged = await undoErrors();   // (disable() reports an undo that throws)
+        let restore = () => {};
+        defer(() => restore());
         let step = 1;
         for (; ; step++) {
-            let n = 0;
-            proto._do = function (change, undo) {
-                if (++n !== step)
-                    return realDo.call(this, change, undo);
-                this._undo.push(undo);
-                throw new Error('injected');
-            };
+            restore = await failDoAt(step);
             let thrown = null;
             try {
                 ext().stateObj.enable();
             } catch (e) {
                 thrown = e.message;
             }
-            proto._do = realDo;
+            restore();
             if (thrown === null) {   // past the last step: it enabled
                 ext().stateObj.disable();
                 break;
@@ -403,7 +393,7 @@ export const run = harness(async () => {
     await test('Activities destroyed while enabled: settings changes and disable() still restore the stock boxes, clock and menus', async () => {
         await fresh({position: 'left'});
         await disable();
-        const base = snapshot(), errors = captureErrors();
+        const base = snapshot(), errors = await undoErrors();
         await fresh({position: 'left'});
         panel().statusArea.activities.destroy();
         defer(async () => {   // the Panel builds a new Activities button when it is missing
@@ -442,36 +432,32 @@ export const run = harness(async () => {
         await fresh();
         await disable();
         await sleep(300);
-        const stock = panelBoxTracking(), base = snapshot(), proto = Object.getPrototypeOf(ext().stateObj), realDo = proto._do, realTrack = lm.trackChrome;
+        const stock = panelBoxTracking(), base = snapshot(), realTrack = lm.trackChrome;
         eq(stock.map(f => [f.affectsStruts, f.trackFullscreen]), [[true, true]], 'one record, stock flags');
-        defer(() => ((proto._do = realDo), (lm.trackChrome = realTrack), lm.panelBox.set_height(-1)));
-        // Which _do (in order) is the panelBox's: the one whose code names `track`.
+        let restore = () => {};
+        defer(() => (restore(), (lm.trackChrome = realTrack), lm.panelBox.set_height(-1)));
+        // Which undoable change (in order) is the panelBox's: the one whose code names `track`.
         let step = 0, n = 0;
-        proto._do = function (change, undo) {
-            String(change).includes('track(') && (step = n + 1);
+        restore = await patchUndoDo((register, change, undo) => {
             n++;
-            return realDo.call(this, change, undo);
-        };
+            if (String(change).includes('track('))
+                step = n;
+            return register(change, undo);
+        });
         ext().stateObj.enable();
-        proto._do = realDo;
+        restore();
         eq(panelBoxTracking().map(f => f.affectsStruts), [false], 'on: no strut');
         ext().stateObj.disable();
         eq(panelBoxTracking(), stock, 'after a plain disable');
         for (const where of ['before', 'inside', 'after']) {
-            let m = 0;
             if (where === 'inside')   // untracked, then the tracking throws
                 lm.trackChrome = () => {
                     lm.trackChrome = realTrack;
                     throw new Error('injected');
                 };
             else
-                proto._do = function (change, undo) {
-                    if (++m !== step + (where === 'before' ? -1 : 1))
-                        return realDo.call(this, change, undo);
-                    this._undo.push(undo);
-                    throw new Error('injected');
-                };
-            failedEnable(() => ((proto._do = realDo), (lm.trackChrome = realTrack)));
+                restore = await failDoAt(step + (where === 'before' ? -1 : 1));
+            failedEnable(() => (restore(), (lm.trackChrome = realTrack)));
             await sleep(200);
             eq(panelBoxTracking(), stock, `after a throw ${where} the change`);
             same(base, `after a throw ${where} the change`);
@@ -537,7 +523,7 @@ export const run = harness(async () => {
     const marked = () => markable().filter(a => Object.keys(a).some(k => k.startsWith('_oneBar')));
 
     await test('disable() twice, or at once after a failed enable(), is harmless and keeps nothing; the next enable() works', async () => {
-        const base = (await fresh(), await disable(), snapshot()), errors = captureErrors();
+        const base = (await fresh(), await disable(), snapshot()), errors = await undoErrors();
         const E = ext().stateObj;
         E.disable();   // not enabled
         for (const arm of [false, true]) {
@@ -568,24 +554,19 @@ export const run = harness(async () => {
     await test('the extension keeps nothing after a throw at any step of enable() either', async () => {
         await fresh();
         await disable();
-        const E = ext().stateObj, proto = Object.getPrototypeOf(E), realDo = proto._do;
-        defer(() => (proto._do = realDo));
+        const E = ext().stateObj;
+        let restore = () => {};
+        defer(() => restore());
         const left = [];
         for (let step = 1; step < 60; step++) {
-            let n = 0;
-            proto._do = function (change, undo) {
-                if (++n !== step)
-                    return realDo.call(this, change, undo);
-                this._undo.push(undo);
-                throw new Error('injected');
-            };
+            restore = await failDoAt(step);
             let thrown = false;
             try {
                 E.enable();
             } catch {
                 thrown = true;
             }
-            proto._do = realDo;
+            restore();
             if (!thrown) {
                 E.disable();
                 break;
@@ -598,7 +579,7 @@ export const run = harness(async () => {
 
     await test('a color picker answering after disable(), or after a newer one, changes no setting and logs nothing', async () => {
         await fresh({'text-color': ''});
-        const errors = captureErrors(), realNew = Gio.Subprocess.new, answers = [];
+        const errors = await undoErrors(), realNew = Gio.Subprocess.new, answers = [];
         const key = () => settings().get_string('text-color');
         Gio.Subprocess.new = () => ({force_exit() {}, communicate_utf8_async(_a, _b, cb) {
             answers.push(() => cb(this, null));
@@ -621,7 +602,7 @@ export const run = harness(async () => {
     });
 
     await test('disable() during the slide animation, with a hide timer and a tray sweep pending, leaves no late error', async () => {
-        const errors = captureErrors();
+        const errors = await undoErrors();
         for (const pos of ['bottom', 'left']) {
             const E = await fresh({position: pos, 'auto-hide': true});
             await sleep(1000);

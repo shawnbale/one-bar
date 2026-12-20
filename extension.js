@@ -19,6 +19,7 @@ import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {reparent, uiScale} from './shell/actors.js';
 import {ClockBubble} from './shell/clockBubble.js';
 import {OverflowTray} from './shell/overflowTray.js';
+import {UndoStack} from './shell/undoStack.js';
 
 // edge name -> (dx, dy), the unit vector from the screen centre toward that edge.
 const EDGES = {top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0]};
@@ -44,23 +45,8 @@ class BarMenu extends PopupMenu.PopupMenu {
 }
 
 export default class OneBar extends Extension {
-    // The undo stack: enable() makes each change as `_do(change, undo)`, so an auditor can check the
-    // pair locally (the undo sits next to what it reverses). disable() pops and runs the undos in
-    // reverse order and carries on past any that throw, so one failed undo cannot leave the panel off.
-    // A throw inside enable() runs the same rollback for the changes made so far. The undo is registered
-    // before its change runs, so a change that throws halfway is undone too: every undo must cope with a
-    // change that did not finish (or did not start).
-    _do(change, undo) {
-        this._undo.push(undo);
-        change();
-    }
-
-    _on(obj, ...args) {
-        this._do(() => obj.connectObject(...args, this), () => obj.disconnectObject(this));
-    }
-
     enable() {
-        this._undo = [];
+        this._undo = new UndoStack(this);
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
         this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
             this._liveThickness = this._monitor = this._picker = this._menuKey = null;
@@ -73,10 +59,10 @@ export default class OneBar extends Extension {
 
             // The bar goes first so that its destroy() is the last undo; the panel's boxes are moved in
             // after it and moved back before.
-            this._do(() => Main.layoutManager.addChrome(this._bar), () => this._bar.destroy());
+            this._undo.do(() => Main.layoutManager.addChrome(this._bar), () => this._bar.destroy());
             // The stock Dash never cancels its label timers when destroyed: one still pending would hit the dead dash.
             // It is destroyed here too, so a failed enable() (the dash not yet in the bar) leaves no orphan.
-            this._do(() => (this._dash = new Dash()), () => {
+            this._undo.do(() => (this._dash = new Dash()), () => {
                 // Mid-drag, a destroyed Dash would keep its DND drag monitor (it no longer hears the overview's item-drag-end).
                 this._dash?._endItemDrag();   // (?.: null when new Dash() threw)
                 ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash?.[k] > 0 && GLib.Source.remove(this._dash[k]));
@@ -85,15 +71,15 @@ export default class OneBar extends Extension {
             // (Too many icons must not paint over the clock. 51's Dash is reactive, so overview clicks don't fall through: here it would cover the bar's empty space.)
             this._dash.set({x_expand: true, y_expand: true, clip_to_allocation: true, reactive: false});
             // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would never leave it.
-            this._do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
+            this._undo.do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
                 () => global.focus_manager.remove_group(this._bar));
             // The emptied panelBox must reserve nothing: while it is hidden (fullscreen) it keeps its old height, and the stock
             // code goes on making a strut of it. It still follows fullscreen (the notification banners follow its visibility).
             // (Untracking an untracked actor does nothing, so the undo also works when the change never ran or stopped halfway.)
             const {layoutManager: lm} = Main, {panelBox} = lm, track = struts => (lm.untrackChrome(panelBox),
                 lm.trackChrome(panelBox, {affectsStruts: struts, trackFullscreen: true}));
-            this._do(() => track(false), () => track(true));
-            this._do(() => panelBox.remove_child(panel), () => {
+            this._undo.do(() => track(false), () => track(true));
+            this._undo.do(() => panelBox.remove_child(panel), () => {
                 reparent(panel, panelBox, 0);   // (also when the removal never ran)
                 // After a failed enable() panelBox is not reallocated (same frame), so the stock code would not resize the corners.
                 lm.hotCorners.forEach(c => c?.setBarrierSize(panelBox.height));
@@ -103,7 +89,7 @@ export default class OneBar extends Extension {
             // children (and change when an indicator's expanding child shows or hides), so a box could take the bar's free room.
             // A flag given to the constructor, even false, is not computed.
             const wraps = this._wraps = this._boxes.map(() => new St.BoxLayout({x_expand: false, y_expand: false}));
-            this._do(() => (this._boxes.forEach((b, i) => reparent(b, wraps[i])),
+            this._undo.do(() => (this._boxes.forEach((b, i) => reparent(b, wraps[i])),
                     [wraps[0], this._dash._showAppsIcon, this._dash, wraps[1], wraps[2]].forEach(a => reparent(a, this._bar))),
                 () => this._boxes.forEach(b => reparent(b, panel)));   // (the wrappers die with the bar)
             // The overview has its own stock dash: take it out of the layout. Another extension can bring it
@@ -112,18 +98,18 @@ export default class OneBar extends Extension {
             const hidden = new Set();   // every stock Dash we hid (another extension may swap Main.overview.dash meanwhile)
             const hideDash = () => Main.overview.dash instanceof Dash &&
                 hidden.add(Main.overview.dash).forEach(d => d.set({visible: false, height: 0}));
-            this._do(hideDash, () => hidden.forEach(d => d.set({visible: true, height: -1})));
-            this._on(Main.extensionManager, 'extension-state-changed', hideDash);
+            this._undo.do(hideDash, () => hidden.forEach(d => d.set({visible: true, height: -1})));
+            this._undo.on(Main.extensionManager, 'extension-state-changed', hideDash);
             // Ctrl+Alt+Tab "Top Bar" should focus our bar, not the off-stage panel.
             const tabItem = Main.ctrlAltTabManager._items.find(i => i.root === panel) ?? {};
             // (popup() lists only items whose proxy is mapped, so the proxy follows too.)
-            this._do(() => (tabItem.root = tabItem.proxy = this._bar), () => (tabItem.root = tabItem.proxy = panel));
+            this._undo.do(() => (tabItem.root = tabItem.proxy = this._bar), () => (tabItem.root = tabItem.proxy = panel));
 
             // Stock app icon menus, but opening away from the bar; labels beside the bar; icons sized to the thickness.
             // popupMenu is inherited from AppIcon; inject.clear() restores it as DashIcon's own property, which would
             // hide later AppIcon.prototype.popupMenu patches (other extensions) from DashIcons, so it is deleted again.
             const inject = new InjectionManager(), ownPopupMenu = Object.hasOwn(DashIcon.prototype, 'popupMenu');
-            this._do(() => this._patchDash(inject), () => {
+            this._undo.do(() => this._patchDash(inject), () => {
                 // Stock icons leave their menus in uiGroup.
                 this._dash._box.get_children().forEach(c => c.child?._menu?.destroy());
                 inject.clear();
@@ -132,10 +118,10 @@ export default class OneBar extends Extension {
 
             // Registered before the signal handlers and the _apply undo, so it runs after both: anything they
             // arm (undoing the tray can change key focus) is cleared here.
-            this._undo.push(() => (this._hideTimer && GLib.Source.remove(this._hideTimer), this._hideTimer = null));
-            this._undo.push(() => (this._picker?.force_exit(), this._picker = null));   // (nothing is written after disable())
-            this._undo.push(() => this._paint(false));   // (runs after _setOrientation(false), which paints once more)
-            this._do(() => this._buildMenu(), () => {
+            this._undo.add(() => (this._hideTimer && GLib.Source.remove(this._hideTimer), this._hideTimer = null));
+            this._undo.add(() => (this._picker?.force_exit(), this._picker = null));   // (nothing is written after disable())
+            this._undo.add(() => this._paint(false));   // (runs after _setOrientation(false), which paints once more)
+            this._undo.do(() => this._buildMenu(), () => {
                 // Only switch items are bound: 'state', and by bind() also 'sensitive' (the key's writability).
                 // Unbind both, so the destroyed menu isn't written to.
                 this._menu?._getMenuItems().forEach(i => i.state !== undefined && ['state', 'sensitive'].forEach(p => Gio.Settings.unbind(i, p)));
@@ -146,54 +132,54 @@ export default class OneBar extends Extension {
             });
             // A click on Show Apps opens the app grid (from the window picker too, through the overview's own Show Apps
             // button) or closes the overview; the button follows the overview's own (Super+A, Escape back to the windows).
-            this._on(this._dash.showAppsButton, 'clicked', b => !b.checked ? Main.overview.hide()
+            this._undo.on(this._dash.showAppsButton, 'clicked', b => !b.checked ? Main.overview.hide()
                 : Main.overview.visible ? (Main.overview.dash.showAppsButton.checked = true) : Main.overview.showApps());
-            this._on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
-            this._on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
+            this._undo.on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
+            this._undo.on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
             // (The window group is hidden by the overview and the lock screen.)
-            this._on(global.display, 'in-fullscreen-changed', () => this._hideUnderFullscreen());
-            this._on(global.window_group, 'notify::visible', () => this._hideUnderFullscreen());
+            this._undo.on(global.display, 'in-fullscreen-changed', () => this._hideUnderFullscreen());
+            this._undo.on(global.window_group, 'notify::visible', () => this._hideUnderFullscreen());
             // A drag's cover has the old stage size; an open menu would stay on the old monitor.
-            this._on(Main.layoutManager, 'monitors-changed',
+            this._undo.on(Main.layoutManager, 'monitors-changed',
                 () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
             // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
             // (_apply() resizes them too.)
-            this._on(panelBox, 'notify::allocation', () => this._sizeCorners());
-            this._on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
+            this._undo.on(panelBox, 'notify::allocation', () => this._sizeCorners());
+            this._undo.on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
-            this._on(ctx, 'changed', () => this._apply());
-            this._boxes.forEach(b => this._on(b, 'child-added', () => (this._setPopupSides(this._side), this._vertical && this._centreIndicators(true))));
+            this._undo.on(ctx, 'changed', () => this._apply());
+            this._boxes.forEach(b => this._undo.on(b, 'child-added', () => (this._setPopupSides(this._side), this._vertical && this._centreIndicators(true))));
             // The stock panel's 'overview' look (transparent in the overview): the bar is #panel too, so the theme does the rest.
             // (Its own _on: the Show Apps 'hiding' handler above is another concern.)
             // The chosen colors are off there: the bar is painted again.
-            this._on(Main.overview, 'showing', () => (this._bar.add_style_pseudo_class('overview'), this._paint()),
+            this._undo.on(Main.overview, 'showing', () => (this._bar.add_style_pseudo_class('overview'), this._paint()),
                 'hiding', () => (this._bar.remove_style_pseudo_class('overview'), this._paint()));
             panel.has_style_pseudo_class('overview') && this._bar.add_style_pseudo_class('overview');   // (no undo: the bar is destroyed with its class)
             // Icons must fit the real room along the bar (y in a vertical one): the dash plus Show Apps, a sibling as large as the
             // icons. The dash's length alone depends on the icon size, which could then flip between two values forever.
             // (Show Apps comes before the dash, so its allocation is already the new one here.)
-            this._on(this._dash._box, 'child-added', () => (this._sizeSeparator(), this._paint()));   // the stock dash creates it icon-tall
-            this._on(this._dash, 'notify::allocation', d => {
+            this._undo.on(this._dash._box, 'child-added', () => (this._sizeSeparator(), this._paint()));   // the stock dash creates it icon-tall
+            this._undo.on(this._dash, 'notify::allocation', d => {
                 const axis = this._edgeDir[0] ? 'height' : 'width';
                 d.setMaxSize(d[axis] + d._showAppsIcon[axis], this._thicknessPx);
             });
             // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
-            this._on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
+            this._undo.on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
             // A wrapped (vertical) clock changes height when its text does (format settings).
             // (Only measures: restyling the bar from here would restyle the dot inside its own texture swap, which crashes the Shell.)
             const remeasure = () => this._vertical && this._fitClock();
-            this._on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', remeasure);
+            this._undo.on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', remeasure);
             // So does the unread dot below it. (The stock spacer's binding is connected in dateMenu.js's constructor, so it
             // has run by then. After a scale change the dot has its new size once its texture, a child, is replaced; notify::height
             // would come during allocation, and Clutter warns.)
-            this._on(panel.statusArea.dateMenu._indicator, 'notify::visible', remeasure, 'child-added', remeasure);
+            this._undo.on(panel.statusArea.dateMenu._indicator, 'notify::visible', remeasure, 'child-added', remeasure);
             // And when the bar shows after being hidden (under a fullscreen window): St restyles only mapped widgets, so the clock
             // was measured with its old font. (The whole bar is mapped and styled by the time this fires.)
-            this._on(this._bar, 'notify::visible', remeasure);
+            this._undo.on(this._bar, 'notify::visible', remeasure);
             // New workspaces get dots in the text color.
             const workspaces = panel.statusArea.activities?.get_first_child();
-            workspaces && this._on(workspaces, 'child-added', () => this._paint());
-            this._on(this._bar, 'key-press-event', (_bar, e) => {
+            workspaces && this._undo.on(workspaces, 'child-added', () => this._paint());
+            this._undo.on(this._bar, 'key-press-event', (_bar, e) => {
                 if (e.get_key_symbol() !== Clutter.KEY_Escape)
                     return Clutter.EVENT_PROPAGATE;
                 global.display.focus_default_window(e.get_time());   // Escape hands focus back to the window, as the stock panel does
@@ -201,22 +187,22 @@ export default class OneBar extends Extension {
             });
             // The Menu key opens the settings menu from the focused bar; St stops it at the focused widget, so it is caught
             // on its way down. An app icon keeps its own app menu.
-            this._on(this._bar, 'captured-event', (_bar, e) => e.type() === KEY_PRESS &&
+            this._undo.on(this._bar, 'captured-event', (_bar, e) => e.type() === KEY_PRESS &&
                 e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
                 ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
             // A key that acted in the menu (_buildMenu() records it; Return or Space on an item closes it) gets its repeated presses
             // and its release here once the focus is back on the bar (Activities would toggle the overview, a button would click
             // again): they are dropped. Only a new press of that key (not a repeat) has its own release.
-            this._on(this._bar, 'captured-event', (_bar, e) => {
+            this._undo.on(this._bar, 'captured-event', (_bar, e) => {
                 const type = e.type(), key = (type === KEY_PRESS || type === KEY_RELEASE) && e.get_key_symbol() === this._menuKey;
                 const repeat = key && type === KEY_PRESS && e.get_flags() & Clutter.EventFlags.FLAG_REPEATED;
                 key && !repeat && (this._menuKey = null);
                 return repeat || key && type === KEY_RELEASE ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
             });
-            this._on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
+            this._undo.on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
             // A grab (modal dialog, menu) opened mid edge-drag takes the release: end the drag then.
-            this._on(global.stage, 'notify::key-focus', () => (Main.modalCount > 0 && this._dragCover && this._endDrag(), this._scheduleAutoHide()));
-            this._on(settings, 'changed', () => this._apply(),
+            this._undo.on(global.stage, 'notify::key-focus', () => (Main.modalCount > 0 && this._dragCover && this._endDrag(), this._scheduleAutoHide()));
+            this._undo.on(settings, 'changed', () => this._apply(),
                 'changed::auto-hide', () => this._scheduleAutoHide());
             // Auto-hide must never hide a visible privacy indicator.
             // Quick settings creates its indicators asynchronously, so at login they may not exist yet:
@@ -224,7 +210,7 @@ export default class OneBar extends Extension {
             const areas = panel.statusArea, qs = areas.quickSettings;
             this._privacyIndicators = () => [areas.screenRecording, areas.screenSharing,
                 qs._camera, qs._volumeInput, qs._location, qs._remoteAccess];
-            const watchVisible = a => a && this._on(a, 'notify::visible', () => this._scheduleAutoHide());
+            const watchVisible = a => a && this._undo.on(a, 'notify::visible', () => this._scheduleAutoHide());
 
             // A power icon, so the quick-settings button is recognisable (the stock one shows the battery on laptops;
             // with no battery it already shows this very icon, so ours is shown only while the battery toggle is).
@@ -242,10 +228,10 @@ export default class OneBar extends Extension {
                 qs._indicators.set_child_above_sibling(battery || !sys ? powerIcon : sys, null);   // the group's last
             };
             const alignBattery = () => this._alignBattery();
-            const hookSystem = () => qs._system && (this._on(qs._system._systemItem.powerToggle, 'notify::visible', syncPowerIcon),
-                this._on(qs._system._indicator, 'notify::gicon', alignBattery, 'notify::width', alignBattery), alignBattery());
-            this._on(St.Settings.get(), 'notify::gtk-icon-theme', alignBattery);
-            this._do(() => qs._indicators.add_child(powerIcon = new St.Icon({icon_name: 'system-shutdown-symbolic',
+            const hookSystem = () => qs._system && (this._undo.on(qs._system._systemItem.powerToggle, 'notify::visible', syncPowerIcon),
+                this._undo.on(qs._system._indicator, 'notify::gicon', alignBattery, 'notify::width', alignBattery), alignBattery());
+            this._undo.on(St.Settings.get(), 'notify::gtk-icon-theme', alignBattery);
+            this._undo.do(() => qs._indicators.add_child(powerIcon = new St.Icon({icon_name: 'system-shutdown-symbolic',
                 style_class: 'system-status-icon', visible: false})),
             () => (powerIcon?.destroy(), systemInBox() && qs._indicators.set_child_above_sibling(qs._system, null)));
             hookSystem();
@@ -253,7 +239,7 @@ export default class OneBar extends Extension {
             // Watch the privacy indicators, now and as they land (only those: each watch adds an undo, and other
             // extensions' indicators may come and go many times). Quick settings sets qs._camera etc. before adding them.
             this._privacyIndicators().forEach(watchVisible);
-            this._on(qs._indicators, 'child-added', (_box, child) => (this._privacyIndicators().includes(child) && watchVisible(child),
+            this._undo.on(qs._indicators, 'child-added', (_box, child) => (this._privacyIndicators().includes(child) && watchVisible(child),
                 child === qs._system && hookSystem(),
                 child instanceof St.BoxLayout && (child.orientation = qs._indicators.orientation),   // a late indicator stacks too
                 syncPowerIcon()));   // after hookSystem(): once per arrival; keeps the power glyph last
@@ -267,8 +253,12 @@ export default class OneBar extends Extension {
             const [ellipsize, wrapMode] = [clockText.ellipsize, clockText.line_wrap_mode];
             // (No closing of the open panel menu before the popup sides are reset: a menu still fading out can be allocated once more
             // at the old edge and keep a flipped _arrowSide, but that is on a closed menu and its next open() recomputes it.)
-            this._undo.push(() => clockText.set({ellipsize, line_wrap_mode: wrapMode}), () => this._setPopupSides(St.Side.TOP), () => this._setOrientation(false),
-                () => (this._bubble = this._bubble?.destroy()), () => (this._tray = this._tray?.destroy()), () => this._endDrag());
+            this._undo.add(() => clockText.set({ellipsize, line_wrap_mode: wrapMode}));
+            this._undo.add(() => this._setPopupSides(St.Side.TOP));
+            this._undo.add(() => this._setOrientation(false));
+            this._undo.add(() => (this._bubble = this._bubble?.destroy()));
+            this._undo.add(() => (this._tray = this._tray?.destroy()));
+            this._undo.add(() => this._endDrag());
             this._apply();
             this._scheduleAutoHide();
         } catch (e) {
@@ -278,14 +268,8 @@ export default class OneBar extends Extension {
     }
 
     disable() {
-        // A failing undo must not keep the stock panel from coming back.
-        while (this._undo?.length) {
-            try {
-                this._undo.pop()();
-            } catch (e) {
-                logError(e);
-            }
-        }
+        // A failing undo must not keep the stock panel from coming back (UndoStack.run() goes on past it).
+        this._undo?.run();
         // Nothing that is destroyed or disconnected may stay reachable from the extension object (the EGO guidelines ask for it).
         // The same fields as enable() starts with, and those the menu and the dash set up.
         this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._menu = this._side = this._tray =
