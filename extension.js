@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // One Bar: replaces the top panel and the dock with a single bar on any screen edge.
 // Settings live in the bar's right-click menu (or the Menu key while the bar has focus); there is no prefs window.
 //
@@ -35,10 +36,10 @@
 //     dot shows, hides or gets a new icon texture);
 //   statusArea.activities' first child (the workspace dots: orientation, and each child's _dot, whose background takes the font
 //     color as an inline style put in front of its own, remembered in a JS property
-//     `_oneBarStyle`, which stays, empty, after disable(); skipped if another extension removed it);
+//     `_oneBarStyle`, which is deleted when the style is taken out again; skipped if another extension removed it);
 //   every statusArea button's first child (x_align: FILL, the stock value, becomes CENTER in a vertical bar so each indicator's
 //     glyph is centred, and goes back; any other value, and the clock's and Activities' children, are left alone; the child we
-//     centred carries a JS property `_oneBarCentred`, so an own CENTER stays);
+//     centred carries a JS property `_oneBarCentred` (deleted when it goes back), so an own CENTER stays);
 //   Main.panel's 'overview' style pseudo-class (read once at enable(): the bar then follows the overview's showing/hiding
 //     itself, as the stock panel does, and the theme's #panel.overview look applies to it);
 //   statusArea.quickSettings._indicators (orientation; our power icon is added to it, and it is reordered so
@@ -205,7 +206,7 @@ export default class OneBar extends Extension {
 
             // Registered before the signal handlers and the _apply undo, so it runs after both: anything they
             // arm (undoing the tray can change key focus) is cleared here.
-            this._undo.push(() => this._hideTimer && GLib.Source.remove(this._hideTimer));
+            this._undo.push(() => (this._hideTimer && GLib.Source.remove(this._hideTimer), this._hideTimer = null));
             this._undo.push(() => (this._picker?.force_exit(), this._picker = null));   // (nothing is written after disable())
             this._undo.push(() => this._paint(false));   // (runs after _setOrientation(false), which paints once more)
             this._do(() => this._buildMenu(), () => {
@@ -359,7 +360,11 @@ export default class OneBar extends Extension {
                 logError(e);
             }
         }
-        this._undo = null;
+        // Nothing that is destroyed or disconnected may stay reachable from the extension object (the EGO guidelines ask for it).
+        // The same fields as enable() starts with, and those the menu and the dash set up.
+        this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._menu = this._side = this._tray =
+            this._bubble = this._hideTimer = this._dragCover = this._monitor = this._picker = this._privacyIndicators =
+            this._positionItems = this._monitorItems = this._monitorSubmenu = this._liveThickness = this._edgeDir = null;
     }
 
     // Patches of the stock dash classes, all acting on our dash only. `ext` is the extension; inside the
@@ -688,7 +693,10 @@ export default class OneBar extends Extension {
     // it is in front) is taken out again, so a style another extension gave the actor stays.
     _stamp(a, css) {
         const own = (a.style ?? '').replace(a._oneBarStyle ?? '', '');
-        a._oneBarStyle = css;
+        if (css)
+            a._oneBarStyle = css;
+        else
+            delete a._oneBarStyle;   // (no property of ours stays on the Shell's actor)
         a.style = css + own || null;
     }
 
@@ -699,10 +707,14 @@ export default class OneBar extends Extension {
         const {statusArea: areas} = Main.panel, {CENTER, FILL} = Clutter.ActorAlign, [from, to] = vertical ? [FILL, CENTER] : [CENTER, FILL];
         for (const a of Object.values(areas)) {
             const content = a !== areas.dateMenu && a !== areas.activities && a?.get_first_child?.();   // (?.(): an extension may keep a non-actor)
-            if (content?.x_align === from && (vertical || content._oneBarCentred)) {   // (only what we centred goes back: an own CENTER, START or END stays)
-                content._oneBarCentred = vertical;   // (a property of the wrapper, which lives as long as its actor)
+            if (!content)
+                continue;
+            if (content.x_align === from && (vertical || content._oneBarCentred)) {   // (only what we centred goes back: an own CENTER, START or END stays)
+                content._oneBarCentred = true;   // (a property of the wrapper, which lives as long as its actor)
                 content.set({x_align: to});
             }
+            if (!vertical)
+                delete content._oneBarCentred;
         }
     }
 
@@ -754,7 +766,7 @@ export default class OneBar extends Extension {
     //    hold is active; then it re-checks every HIDE_DELAY_MS, so the bar hides once the hold ends.
     _scheduleAutoHide() {
         this._hideTimer && GLib.Source.remove(this._hideTimer);
-        this._hideTimer = 0;
+        this._hideTimer = null;
         const held = !this._settings.get_boolean('auto-hide') || this._bar.hover || this._privacyIndicators().some(a => a?.visible);
         if (held || this._keyboardHeld()) {
             this._slidOut = false;   // _slidOut is cleared only here; _slide() then moves the bar to match
@@ -765,7 +777,7 @@ export default class OneBar extends Extension {
         this._hideTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HIDE_DELAY_MS, () => {
             if (Main.modalCount > 0 || this._tray?.isOpen || this._dragCover || this._keyboardHeld())
                 return GLib.SOURCE_CONTINUE;
-            this._hideTimer = 0;
+            this._hideTimer = null;
             this._slidOut = true;
             this._slide();
             return GLib.SOURCE_REMOVE;

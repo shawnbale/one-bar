@@ -161,7 +161,18 @@ export const run = harness(async () => {
     await test('the extension uses none of the Shell API that 51 removed', async () => {
         const gone = [/\bMain\.(iconSizes|defaultIconSize|defaultIconSizeIndex|smallIconSize|smallestIconSize)\b/, /\.vertical\b/,
             /Clutter\.get_default_backend/, /pointerWatcher/, /start-in-overview/, /\bvfunc_key_press_event\b/];
-        for (const f of ['extension.js', 'widgets.js']) {
+        // Every .js file of the extension outside tests/ (the extension directory is a symlink to the repository:
+        // dot-directories such as .git or .claude are skipped).
+        const sources = (dir, prefix = '') => [...dir.enumerate_children('standard::name,standard::type', Gio.FileQueryInfoFlags.NONE, null)]
+            .flatMap(info => {
+                const name = info.get_name();
+                if (info.get_file_type() === Gio.FileType.DIRECTORY)
+                    return name.startsWith('.') || prefix === '' && name === 'tests' ? [] : sources(dir.get_child(name), `${prefix}${name}/`);
+                return name.endsWith('.js') ? [prefix + name] : [];
+            });
+        const files = sources(Gio.File.new_for_path(ext().path));
+        ok(files.includes('extension.js') && files.includes('widgets.js'), `the sources are found: ${files}`);
+        for (const f of files) {
             const [, bytes] = Gio.File.new_for_path(`${ext().path}/${f}`).load_contents(null);
             const code = new TextDecoder().decode(bytes).split('\n').filter(l => !l.trim().startsWith('//'));
             for (const re of gone)

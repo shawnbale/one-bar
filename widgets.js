@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Two optional add-ons for One Bar.
 //   OverflowTray: moves third-party indicators out of the panel's right box into a popup behind an
 //                 arrow button; Shell-owned indicators (BUILT_INS) always stay in the bar.
@@ -77,6 +78,7 @@ export class OverflowTray {
         Main.panel._rightBox.disconnectObject(this);
         Main.overview.disconnectObject(this);
         this._sweepSource && GLib.Source.remove(this._sweepSource);
+        this._sweepSource = null;
         // Index 0 in reverse keeps the original order.
         for (const c of this._content?.get_children().reverse() ?? [])
             reparent(c, Main.panel._rightBox, 0);
@@ -103,7 +105,7 @@ export class OverflowTray {
     // Deferred: child-added fires mid-insertion, so don't reparent from inside it.
     _queueSweep() {
         this._sweepSource ||= GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-            this._sweepSource = 0;
+            this._sweepSource = null;
             this._sweep();
             return GLib.SOURCE_REMOVE;
         });
@@ -151,7 +153,7 @@ export class ClockBubble {
 
     _cancelTimer() {
         this._showTimer && GLib.Source.remove(this._showTimer);
-        this._showTimer = 0;
+        this._showTimer = null;
     }
 
     // Hide the bubble, then (re)start the hover timer if the pointer is still on a closed clock.
@@ -161,7 +163,7 @@ export class ClockBubble {
         if (!this._dateMenu.hover || this._dateMenu.menu.isOpen)
             return;
         this._showTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOVER_DELAY_MS, () => {
-            this._showTimer = 0;
+            this._showTimer = null;
             this._popup.setPosition(this._dateMenu, 0.5);
             this._popup.open(BoxPointer.PopupAnimation.FULL);
             return GLib.SOURCE_REMOVE;
