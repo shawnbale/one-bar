@@ -5,8 +5,11 @@ import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {harness, test, ok, eq, near, defer, fresh, disable, inst, sleep, rect, isVertical, snapshot, same, setPref, showClockText, panel,
-    clock, label, dot, boxes, gap, pad, lines, plain, relaidOut, clearOfTick, layout, natural, notify, addExpanding, POSITIONS, H, W} from './lib.js';
+import {
+    harness, test, ok, eq, near, defer, fresh, disable, sleep, rect, isVertical, snapshot, same, setPref, showClockText, panel,
+    clock, label, dot, boxes, gap, pad, lines, plain, relaidOut, clearOfTick, layout, natural, notify, addExpanding, POSITIONS,
+    H, W, barActor
+} from './lib.js';
 
 async function unread() {
     const n = notify();
@@ -21,7 +24,7 @@ async function unread() {
 // The clock in a vertical bar while the dot shows: its text as wide, wrapped and unellipsized as before, the dot and it inside the bar.
 async function readable(before, msg) {
     await relaidOut(label());
-    const [bx, , bw] = rect(inst()._bar), [tx, ty, tw, th] = rect(label()), [x, y, w, h] = rect(dot()), [, cy, , ch] = rect(clock());
+    const [bx, , bw] = rect(barActor()), [tx, ty, tw, th] = rect(label()), [x, y, w, h] = rect(dot()), [, cy, , ch] = rect(clock());
     near(tw, before.width, 1, `${msg}: text width`);
     eq(lines(), before.lines, `${msg}: text lines`);
     eq(label().clutter_text.get_layout().is_ellipsized(), false, `${msg}: ellipsized`);
@@ -31,7 +34,7 @@ async function readable(before, msg) {
     ok(y + h <= ty + 1 || y >= ty + th - 1, `${msg}: the dot (${y}+${h}) is clear of the text (${ty}+${th})`);
     ok(Math.min(ty, y) >= cy - 1 && Math.max(ty + th, y + h) <= cy + ch + 1, `${msg}: text and dot are inside the clock (${cy}+${ch})`);
     near(ch, th + h + gap(), 1, `${msg}: no empty spacer`);
-    ok(th <= inst()._bar.height / 4 + 1, `${msg}: text at most a quarter of the bar`);
+    ok(th <= barActor().height / 4 + 1, `${msg}: text at most a quarter of the bar`);
 }
 
 export const run = harness(async () => {

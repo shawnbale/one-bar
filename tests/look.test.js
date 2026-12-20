@@ -10,8 +10,11 @@ import System from 'system';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
-import {harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, settings, inst, setPref, interfaceSettings, look, addIndicator, addIndicators,
-    timeInk, showClockText, clearOfTick, disable, enable, dashIcons, clientWindow, move, button, centre, parkPointer, pressKey} from './lib.js';
+import {
+    harness, test, ok, eq, near, fresh, sleep, addFake, defer, rect, settings, inst, setPref, interfaceSettings, look,
+    addIndicator, addIndicators, timeInk, showClockText, clearOfTick, disable, enable, dashIcons, clientWindow, move, button,
+    centre, parkPointer, pressKey, barActor, ourDash, overflowTray, appliedVertical, paintBar
+} from './lib.js';
 
 // ---- The app icons' look: colors as [r, g, b, a], a and the alphas 0..1.
 const rgba = c => [c.red, c.green, c.blue, c.alpha / 255];
@@ -37,8 +40,8 @@ async function tile(a, ...states) {
     return t;
 }
 // Show Apps as tile() takes an app icon: its pseudo-classes are on the button, its tile is the icon's.
-const showApps = E => ({icon: E._dash._showAppsIcon.icon, add_style_pseudo_class: c => E._dash.showAppsButton.add_style_pseudo_class(c),
-    remove_style_pseudo_class: c => E._dash.showAppsButton.remove_style_pseudo_class(c)});
+const showApps = E => ({icon: ourDash()._showAppsIcon.icon, add_style_pseudo_class: c => ourDash().showAppsButton.add_style_pseudo_class(c),
+    remove_style_pseudo_class: c => ourDash().showAppsButton.remove_style_pseudo_class(c)});
 // Every theme at hand: GNOME's and (on Ubuntu) Yaru's, each light, dark and high contrast. Put back when the test ends.
 async function eachTheme(fn) {
     const iface = interfaceSettings('color-scheme'), a11y = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.interface'});
@@ -133,21 +136,21 @@ export const run = harness(async () => {
         dm._clock = null;   // another extension removed it: a position change must not throw halfway
         settings().set_string('position', 'right');
         await sleep(300);
-        eq(inst()._vertical, true, 'the orientation change went through');
+        eq(appliedVertical(), true, 'the orientation change went through');
         await disable();
         eq(label.text, 'CUSTOM', 'disable: kept');
     });
     await test('scale: indicators swept into the overflow tray and back stay centred in a vertical bar and stock (FILL) in a horizontal one', async () => {
         const fake = addFake(), {CENTER, FILL} = Clutter.ActorAlign;
         for (const [pos, want] of [['left', CENTER], ['right', CENTER], ['bottom', FILL], ['left', CENTER]]) {
-            const E = await fresh({position: pos, 'overflow-tray': true});
+            await fresh({position: pos, 'overflow-tray': true});
             await sleep(500);
-            ok(E._tray._content.contains(fake.container), `${pos}: the indicator is in the tray`);
+            ok(overflowTray()._content.contains(fake.container), `${pos}: the indicator is in the tray`);
             eq(fake.get_first_child().x_align, want, `${pos}: its first child's x_align in the tray`);
             // Back in the bar (the tray off) and into the tray again (on) while the bar stays vertical.
             settings().set_boolean('overflow-tray', false);
             await sleep(400);
-            ok(!E._tray && fake.container.get_parent() === Main.panel._rightBox, `${pos}: back in the bar without the tray`);
+            ok(!overflowTray() && fake.container.get_parent() === Main.panel._rightBox, `${pos}: back in the bar without the tray`);
             eq(fake.get_first_child().x_align, want, `${pos}: still ${want} in the bar`);
             settings().set_boolean('overflow-tray', true);
             await sleep(500);
@@ -157,7 +160,7 @@ export const run = harness(async () => {
         eq(fake.get_first_child().x_align, FILL, 'disable: stock x_align');
     });
     await test('scale: the overview look follows the overview with auto-hide on, when enabled or disabled during it, and across a position or thickness change in it', async () => {
-        const has = E => E._bar.has_style_pseudo_class('overview');
+        const has = E => barActor().has_style_pseudo_class('overview');
         let E = await fresh({position: 'left', 'auto-hide': true});
         ok(!has(E), 'not in the overview');
         Main.overview.show();
@@ -193,10 +196,10 @@ export const run = harness(async () => {
     await test('scale: third-party indicators (AppIndicator-like: a content box with an em-sized, a fixed 16 px or a compact icon) are centred across a vertical bar at 32, 48 and 64, also when they arrive late', async () => {
         const icons = addIndicators();
         for (const [pos, t] of [['left', 32], ['right', 48], ['left', 64]]) {
-            const E = await fresh({position: pos, thickness: t, 'overflow-tray': false});
+            await fresh({position: pos, thickness: t, 'overflow-tray': false});
             icons.late ??= addIndicator('fakeLate', 16);   // added while the bar is up
             await sleep(400);
-            const [bx, , bw] = rect(E._bar);
+            const [bx, , bw] = rect(barActor());
             for (const [name, icon] of Object.entries(icons)) {
                 const [x, , w] = rect(icon);
                 near(x + w / 2, bx + bw / 2, 1, `${pos} ${t}: the ${name} indicator's icon is centred across the bar`);
@@ -253,14 +256,14 @@ export const run = harness(async () => {
         const iface = interfaceSettings('color-scheme', 'accent-color', 'font-name');
         for (const [key, value, overview] of [['color-scheme', 'prefer-light', true], ['accent-color', 'green', true], ['font-name', 'Monospace 12'],
             ['color-scheme', 'prefer-dark', true], ['accent-color', 'purple'], ['font-name', 'Sans 10']]) {
-            const E = await fresh({position: overview ? 'right' : 'left'});
+            await fresh({position: overview ? 'right' : 'left'});
             if (overview) {
                 Main.overview.show();
                 await sleep(1000);
             }
             iface.set_string(key, value);   // while the bar is up
             await sleep(1500);   // the shell restyles
-            const bar = look(E._bar);
+            const bar = look(barActor());
             await disable();
             await sleep(1500);
             eq(bar, look(Main.panel), `after ${key} = ${value}${overview ? ' in the overview' : ''}, the bar looks like the stock panel`);
@@ -319,12 +322,13 @@ export const run = harness(async () => {
         });
     });
     await test('icons: with no font color chosen the running dots have the clock\'s color, so they show on the theme\'s bar, live in every theme and in the overview', async () => {
-        const E = await fresh({position: 'left'}), label = Main.panel.statusArea.dateMenu._clockDisplay;
+        await fresh({position: 'left'});
+        const label = Main.panel.statusArea.dateMenu._clockDisplay;
         const seen = () => [dashIcons()[0]._dot.get_theme_node().get_background_color(), label.get_theme_node().get_foreground_color()].map(rgba);
         await eachTheme(async name => {
             const [dot, text] = seen();
             eq(dot, text, `${name}: the dot`);
-            ok(contrast(dot, rgba(E._bar.get_theme_node().get_background_color())) >= 3, `${name}: it shows on the bar`);
+            ok(contrast(dot, rgba(barActor().get_theme_node().get_background_color())) >= 3, `${name}: it shows on the bar`);
             Main.overview.show();
             await sleep(1000);
             eq(...seen(), `${name}: in the overview`);
@@ -361,7 +365,7 @@ export const run = harness(async () => {
     });
     await test('icons: the real pointer and the real Tab key show the highlights, on an app icon and on Show Apps', async () => {
         const E = await fresh({position: 'left'});
-        for (const [target, a] of [[dashIcons()[0], dashIcons()[0]], [E._dash.showAppsButton, showApps(E)]]) {
+        for (const [target, a] of [[dashIcons()[0], dashIcons()[0]], [ourDash().showAppsButton, showApps(E)]]) {
             const rest = await tile(a), forced = [await tile(a, 'hover'), await tile(a, 'hover', 'active'), await tile(a, 'focus')];
             await move(...centre(target));
             ok(target.hover, 'hovered');
@@ -381,8 +385,9 @@ export const run = harness(async () => {
         }
     });
     await test('icons: the running dots take the clock\'s color with no font color, also for apps that start later, and the chosen color wins', async () => {
-        const E = await fresh({position: 'left', 'overflow-tray': false}), label = Main.panel.statusArea.dateMenu._clockDisplay;
-        const dots = () => E._dash._box.get_children().map(c => c.child?._dot).filter(Boolean);
+        await fresh({position: 'left', 'overflow-tray': false});
+        const label = Main.panel.statusArea.dateMenu._clockDisplay;
+        const dots = () => ourDash()._box.get_children().map(c => c.child?._dot).filter(Boolean);
         const bg = a => a.get_theme_node().get_background_color().to_string(), clock = () => label.get_theme_node().get_foreground_color().to_string();
         const same = (want, msg) => eq([...new Set(dots().map(bg))], [want], msg);
         const n = dots().length;
@@ -425,8 +430,8 @@ export const run = harness(async () => {
         for (let i = 0; i < 2; i++) {
             Main.overview.show();
             await sleep(1000);
-            const E = await fresh({position: 'left'});   // enabled while the overview shows
-            const dots = () => [...new Set(E._dash._box.get_children().map(c => c.child?._dot).filter(Boolean).map(d => d.get_theme_node().get_background_color().to_string()))];
+            await fresh({position: 'left'});   // enabled while the overview shows
+            const dots = () => [...new Set(ourDash()._box.get_children().map(c => c.child?._dot).filter(Boolean).map(d => d.get_theme_node().get_background_color().to_string()))];
             const clock = () => label.get_theme_node().get_foreground_color().to_string();
             eq(dots(), [clock()], 'in the overview');
             Main.overview.hide();
@@ -434,10 +439,10 @@ export const run = harness(async () => {
             eq(dots(), [clock()], 'after it');
             const parent = label.get_parent(), at = parent.get_children().indexOf(label);
             parent.remove_child(label);   // (another extension took it off the stage)
-            E._paint();
-            eq(E._dash._box.get_children().map(c => c.child?._dot?.style ?? null).filter(Boolean), [], 'no color to take: the dots are as the theme has them');
+            paintBar();
+            eq(ourDash()._box.get_children().map(c => c.child?._dot?.style ?? null).filter(Boolean), [], 'no color to take: the dots are as the theme has them');
             parent.insert_child_at_index(label, at);
-            E._paint();
+            paintBar();
             eq(dots(), [clock()], 'the clock back');
             await disable();
             eq(stock(), before, 'the stock dash\'s dots');

@@ -5,7 +5,10 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
-import {harness, closeMenu, click, test, ok, eq, defer, fresh, inst, sleep, pressKey, keyEvent, panel, visiblePx, parkPointer, settings, dashIcons} from './lib.js';
+import {
+    harness, closeMenu, click, test, ok, eq, defer, fresh, sleep, pressKey, keyEvent, panel, visiblePx, parkPointer, settings,
+    dashIcons, barActor, ourDash, barMenu, slidOut
+} from './lib.js';
 
 const topBar = () => Main.ctrlAltTabManager._items.find(i => i.name === 'Top Bar');
 // What Ctrl+Alt+Tab does when "Top Bar" is chosen.
@@ -16,19 +19,19 @@ const focusTopBar = async () => {
 
 export const run = harness(async () => {
     await test('Ctrl+Alt+Tab focuses the bar, and Tab then moves key focus to another actor inside it', async () => {
-        const E = await fresh();
+        await fresh();
         await focusTopBar();
         const first = global.stage.key_focus;
-        ok(first && E._bar.contains(first), `key focus is inside the bar: ${first}`);
+        ok(first && barActor().contains(first), `key focus is inside the bar: ${first}`);
         await pressKey(Clutter.KEY_Tab);
         const second = global.stage.key_focus;
-        ok(second && E._bar.contains(second), `still inside the bar: ${second}`);
+        ok(second && barActor().contains(second), `still inside the bar: ${second}`);
         ok(second !== first, 'Tab moved the focus to a different actor');
         global.stage.set_key_focus(null);
     });
 
     await test('Ctrl+Alt+Tab with the real keys lists "Top Bar", and choosing it puts key focus in our bar', async () => {
-        const E = await fresh();
+        await fresh();
         global.stage.set_key_focus(null);
         const kbd = global.stage.get_context().get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         const key = (k, state) => kbd.notify_keyval(global.get_current_time() * 1000, k, state);
@@ -46,34 +49,34 @@ export const run = harness(async () => {
         eq(popup._items[popup._selectedIndex].name, 'Top Bar', 'Tab reached it');
         mods.reverse().forEach(k => key(k, RELEASED));
         await sleep(600);
-        ok(E._bar.contains(global.stage.key_focus), `key focus is in the bar: ${global.stage.key_focus}`);
+        ok(barActor().contains(global.stage.key_focus), `key focus is in the bar: ${global.stage.key_focus}`);
         global.stage.set_key_focus(null);
     });
 
     await test('Tab cycles through the whole bar: Activities, Show Apps, the app icons, the clock and quick settings, then wraps', async () => {
-        const E = await fresh();
+        await fresh();
         await focusTopBar();
         const first = global.stage.key_focus, stops = [];
         for (let i = 0; i < 12; i++) {
             const f = global.stage.key_focus;
-            ok(f && E._bar.contains(f) && f.mapped, `stop ${i} is a mapped actor inside the bar: ${f}`);
+            ok(f && barActor().contains(f) && f.mapped, `stop ${i} is a mapped actor inside the bar: ${f}`);
             stops.push(f);
             await pressKey(Clutter.KEY_Tab);
         }
         const P = panel().statusArea, names = stops.map(a => a.constructor.name);
-        for (const a of [P.activities, E._dash.showAppsButton, ...dashIcons(), P.dateMenu, P.quickSettings])
+        for (const a of [P.activities, ourDash().showAppsButton, ...dashIcons(), P.dateMenu, P.quickSettings])
             ok(stops.includes(a), `Tab reaches ${a}: ${names}`);
         ok(stops.indexOf(first, 1) > 0, `and wraps back to the first stop: ${names}`);
         global.stage.set_key_focus(null);
     });
 
     await test('the Menu key on the focused bar opens the settings menu, which then works from the keyboard; on an app icon it opens the app menu', async () => {
-        const E = await fresh();
+        await fresh();
         await focusTopBar();
         await pressKey(Clutter.KEY_Menu);
-        ok(E._menu.isOpen, 'the settings menu opened from the keyboard');
-        ok(E._menu.actor.contains(global.stage.key_focus), `the menu has key focus: ${global.stage.key_focus}`);
-        const autoHide = E._menu._getMenuItems().find(i => i.label?.text === 'Auto-hide');
+        ok(barMenu().isOpen, 'the settings menu opened from the keyboard');
+        ok(barMenu().actor.contains(global.stage.key_focus), `the menu has key focus: ${global.stage.key_focus}`);
+        const autoHide = barMenu()._getMenuItems().find(i => i.label?.text === 'Auto-hide');
         for (let i = 0; i < 12 && global.stage.key_focus !== autoHide; i++)
             await pressKey(Clutter.KEY_Down);
         ok(global.stage.key_focus === autoHide, `Down arrows reach the Auto-hide switch (focus: ${global.stage.key_focus})`);
@@ -81,23 +84,23 @@ export const run = harness(async () => {
         ok(settings().get_boolean('auto-hide'), 'Return toggled it');
         settings().set_boolean('auto-hide', false);
         await pressKey(Clutter.KEY_Escape);
-        ok(!E._menu.isOpen, 'Escape closes the menu');
+        ok(!barMenu().isOpen, 'Escape closes the menu');
 
         const icon = dashIcons()[0];
         icon.grab_key_focus();
         await pressKey(Clutter.KEY_Menu);
         ok(icon._menu?.isOpen, 'the Menu key on an app icon opens its app menu');
-        ok(!E._menu.isOpen, 'not the settings menu');
+        ok(!barMenu().isOpen, 'not the settings menu');
         closeMenu(icon._menu);
         global.stage.set_key_focus(null);
     });
 
     await test('the settings menu from the keyboard: Down, Up and Tab visit every row (the Icon size slider and the switches too) and wrap; Left/Right on the slider row and Space on a switch work', async () => {
-        const E = await fresh({thickness: 48});
+        await fresh({thickness: 48});
         await focusTopBar();
         await pressKey(Clutter.KEY_Menu);
-        ok(E._menu.isOpen, 'menu open');
-        const rows = E._menu._getMenuItems().filter(r => r.label?.text), name = r => r?.label?.text ?? null;
+        ok(barMenu().isOpen, 'menu open');
+        const rows = barMenu()._getMenuItems().filter(r => r.label?.text), name = r => r?.label?.text ?? null;
         const row = () => rows.find(r => r === global.stage.key_focus || r.contains(global.stage.key_focus));
         const walk = async (key, n) => {
             const seen = [];
@@ -134,7 +137,7 @@ export const run = harness(async () => {
         await pressKey(Clutter.KEY_space);
         ok(!settings().get_boolean('auto-hide'), 'and toggles it back');
         await pressKey(Clutter.KEY_Escape);
-        ok(!E._menu.isOpen, 'Escape closes the menu');
+        ok(!barMenu().isOpen, 'Escape closes the menu');
     });
 
     await test('Escape on the focused bar hands focus back to the default window', async () => {
@@ -143,7 +146,7 @@ export const run = harness(async () => {
         global.display.focus_default_window = t => calls.push(t);
         defer(() => delete global.display.focus_default_window);
         await focusTopBar();
-        ok(inst()._bar.contains(global.stage.key_focus), 'bar focused');
+        ok(barActor().contains(global.stage.key_focus), 'bar focused');
         await pressKey(Clutter.KEY_Escape);
         eq(calls.length, 1, 'focus_default_window called once');
     });
@@ -151,35 +154,35 @@ export const run = harness(async () => {
     for (const [name, toggle] of [['Super+V (calendar)', () => panel().toggleCalendar()],
         ['Super+S (quick settings)', () => panel().toggleQuickSettings()]]) {
         await test(`${name} reveals an auto-hidden bar while its menu is open, and it hides after close`, async () => {
-            const E = await fresh({'auto-hide': true});
+            await fresh({'auto-hide': true});
             await sleep(1200);
-            ok(E._slidOut && visiblePx('bottom') === 1, 'hidden to start with');
+            ok(slidOut() && visiblePx('bottom') === 1, 'hidden to start with');
             toggle();
             await sleep(900);
-            ok(!E._slidOut && visiblePx('bottom') === 48, `bar revealed (${visiblePx('bottom')})`);
+            ok(!slidOut() && visiblePx('bottom') === 48, `bar revealed (${visiblePx('bottom')})`);
             await sleep(1500);
-            ok(!E._slidOut, 'and stays while the menu is open');
+            ok(!slidOut(), 'and stays while the menu is open');
             ok(panel().menuManager.activeMenu, 'a panel menu is open');
             closeMenu(panel().menuManager.activeMenu);
             await sleep(400);
             global.stage.set_key_focus(null);
             await parkPointer();
             await sleep(1500);
-            ok(E._slidOut && visiblePx('bottom') === 1, 'hidden again after the menu closed');
+            ok(slidOut() && visiblePx('bottom') === 1, 'hidden again after the menu closed');
         });
     }
     await test('Return or Space on an item of the settings menu opened with the Menu key does only what the item does', async () => {
         for (const key of [Clutter.KEY_Return, Clutter.KEY_space]) {
-            const E = await fresh();
+            await fresh();
             await focusTopBar();
             ok(global.stage.key_focus === panel().statusArea.activities, `Activities has the focus: ${global.stage.key_focus}`);
             await pressKey(Clutter.KEY_Menu);
-            const item = E._menu._getMenuItems().find(i => i.label?.text === 'Reset colors');
+            const item = barMenu()._getMenuItems().find(i => i.label?.text === 'Reset colors');
             settings().set_string('panel-color', '#e01b24');
             item.grab_key_focus();
             await pressKey(key);
             await sleep(600);
-            eq([settings().get_string('panel-color'), E._menu.isOpen, Main.overview.visible], ['', false, false], 'item done, menu closed, no overview');
+            eq([settings().get_string('panel-color'), barMenu().isOpen, Main.overview.visible], ['', false, false], 'item done, menu closed, no overview');
             // The same key on Activities itself still opens the overview.
             await focusTopBar();
             await pressKey(key);
@@ -192,51 +195,51 @@ export const run = harness(async () => {
     });
     // Only the bar itself toggles the menu (an app icon is left out of Return and Space: they would launch the app).
     await test('Return, Space and the arrow facing away from the edge toggle the settings menu only with the bar itself focused', async () => {
-        const E = await fresh({position: 'top'});
+        await fresh({position: 'top'});
         const P = panel().statusArea, away = Clutter.KEY_Down;
-        const targets = [[P.activities, [Clutter.KEY_Return, Clutter.KEY_space, away]], [E._dash.showAppsButton, [Clutter.KEY_Return, Clutter.KEY_space, away]],
+        const targets = [[P.activities, [Clutter.KEY_Return, Clutter.KEY_space, away]], [ourDash().showAppsButton, [Clutter.KEY_Return, Clutter.KEY_space, away]],
             [dashIcons()[0], [away]], [P.dateMenu, [Clutter.KEY_Return, Clutter.KEY_space, away]], [P.quickSettings, [Clutter.KEY_Return, Clutter.KEY_space, away]]];
         for (const [actor, keys] of targets)
             for (const key of keys) {
                 actor.grab_key_focus();
                 await pressKey(key);
                 await sleep(500);
-                ok(!E._menu.isOpen, `${actor.constructor.name}: key ${key} did not open the settings menu`);
+                ok(!barMenu().isOpen, `${actor.constructor.name}: key ${key} did not open the settings menu`);
                 Main.overview.visible && Main.overview.hide();
                 Main.panel.menuManager.activeMenu?.close(false);
                 await sleep(700);
             }
-        E._bar.grab_key_focus();
-        ok(global.stage.key_focus === E._bar, `the bar itself has the key focus: ${global.stage.key_focus}`);
+        barActor().grab_key_focus();
+        ok(global.stage.key_focus === barActor(), `the bar itself has the key focus: ${global.stage.key_focus}`);
         for (const key of [Clutter.KEY_Return, Clutter.KEY_space, away]) {
             await pressKey(key);
-            ok(E._menu.isOpen, `key ${key} on the bar opens the menu`);
-            closeMenu(E._menu);
-            E._bar.grab_key_focus();
+            ok(barMenu().isOpen, `key ${key} on the bar opens the menu`);
+            closeMenu(barMenu());
+            barActor().grab_key_focus();
         }
-        E._bar.grab_key_focus();
+        barActor().grab_key_focus();
         await pressKey(Clutter.KEY_Up);
-        ok(!E._menu.isOpen, 'the arrow toward the edge does not');
+        ok(!barMenu().isOpen, 'the arrow toward the edge does not');
         P.activities.grab_key_focus();
         await pressKey(Clutter.KEY_Right);
-        ok(global.stage.key_focus !== P.activities && E._bar.contains(global.stage.key_focus), `Right still moves the focus inside the bar: ${global.stage.key_focus}`);
+        ok(global.stage.key_focus !== P.activities && barActor().contains(global.stage.key_focus), `Right still moves the focus inside the bar: ${global.stage.key_focus}`);
         global.stage.set_key_focus(null);
     });
     // Held past the repeat delay, Return sends repeated presses (Clutter.EventFlags.FLAG_REPEATED; a virtual keyboard does repeat them).
     await test('Return held on a menu item past the repeat delay does nothing to the previously focused button, before or after its release', async () => {
-        const E = await fresh();
+        await fresh();
         const P = panel().statusArea, repeats = [];
         const id = global.stage.connect('captured-event', (_s, e) => (e.type() === Clutter.EventType.KEY_PRESS && e.get_flags() & Clutter.EventFlags.FLAG_REPEATED && repeats.push(1), Clutter.EVENT_PROPAGATE));
         defer(() => global.stage.disconnect(id));
-        for (const start of [P.activities, E._dash.showAppsButton]) {
+        for (const start of [P.activities, ourDash().showAppsButton]) {
             const was = start.checked, what = start.constructor.name;
             start.grab_key_focus();
             await pressKey(Clutter.KEY_Menu);
-            E._menu._getMenuItems().find(i => i.label?.text === 'Reset colors').grab_key_focus();
+            barMenu()._getMenuItems().find(i => i.label?.text === 'Reset colors').grab_key_focus();
             repeats.length = 0;
             await keyEvent(Clutter.KEY_Return, true, 1500);
             ok(repeats.length > 0, 'the held key repeats');
-            ok(!E._menu.isOpen && global.stage.key_focus === start, `${what}: menu closed, focus back`);
+            ok(!barMenu().isOpen && global.stage.key_focus === start, `${what}: menu closed, focus back`);
             ok(!Main.overview.visible && !start.pressed, `${what}: nothing pressed while the key is held`);
             await keyEvent(Clutter.KEY_Return, false, 500);
             ok(!Main.overview.visible && !start.pressed && start.checked === was, `${what}: nothing after the release`);
@@ -254,21 +257,21 @@ export const run = harness(async () => {
     // Return, Space and Escape on a menu item act on the press; the release then comes to whatever has the focus again.
     // Six rounds: each starting actor, key and row at least once.
     await test('a key that acted in the settings menu is not acted on again by the previously focused actor, and the next key works at once', async () => {
-        const E = await fresh();
-        const P = panel().statusArea, starts = [P.activities, E._dash.showAppsButton, dashIcons()[0]], launched = [];
+        await fresh();
+        const P = panel().statusArea, starts = [P.activities, ourDash().showAppsButton, dashIcons()[0]], launched = [];
         const keys = [Clutter.KEY_Return, Clutter.KEY_space, Clutter.KEY_Escape], rows = ['Reset colors', 'Auto-hide', 'Position', 'Icon size'];
         const apps = Shell.AppSystem.get_default(), id = apps.connect('app-state-changed', (_s, app) => launched.push(app.get_id()));
         defer(() => apps.disconnect(id));
         for (let i = 0; i < 6; i++) {
             const start = starts[i % 3], key = keys[(i + Math.floor(i / 3)) % 3], name = rows[i % 4], what = `${start.constructor.name}, key ${key}, ${name}`;
             start.grab_key_focus();
-            E._menu.open();   // (not by the Menu key: an app icon has its own menu for it)
-            E._menu._getMenuItems().find(item => item.label?.text === name).grab_key_focus();
+            barMenu().open();   // (not by the Menu key: an app icon has its own menu for it)
+            barMenu()._getMenuItems().find(item => item.label?.text === name).grab_key_focus();
             await hold(key);
             await sleep(500);
             ok(!Main.overview.visible, `no overview after: ${what}`);
             eq(launched, [], `no app started after: ${what}`);
-            E._menu.isOpen && closeMenu(E._menu);
+            barMenu().isOpen && closeMenu(barMenu());
             settings().set_boolean('auto-hide', false);
             P.activities.grab_key_focus();   // a normal key right after works at once
             await hold(Clutter.KEY_Return);
@@ -280,19 +283,19 @@ export const run = harness(async () => {
         global.stage.set_key_focus(null);
     });
     await test('a menu closed by a click after keys in it leaves no stale dropped key release', async () => {
-        const E = await fresh();
+        await fresh();
         const P = panel().statusArea;
         for (const key of [Clutter.KEY_Return, Clutter.KEY_space, Clutter.KEY_Down]) {
             await focusTopBar();
             await pressKey(Clutter.KEY_Menu);
-            ok(E._menu.isOpen, 'menu open');
-            const sw = E._menu._getMenuItems().find(i => i.label?.text === 'Auto-hide');
+            ok(barMenu().isOpen, 'menu open');
+            const sw = barMenu()._getMenuItems().find(i => i.label?.text === 'Auto-hide');
             sw.grab_key_focus();
             await hold(key);   // (Return and Space toggle the switch and leave the menu open)
             settings().set_boolean('auto-hide', false);
             await click(960, 400);
             await sleep(500);
-            ok(!E._menu.isOpen, 'closed by the click');
+            ok(!barMenu().isOpen, 'closed by the click');
             P.activities.grab_key_focus();
             await hold(key === Clutter.KEY_Down ? Clutter.KEY_Return : key);
             await sleep(500);
@@ -303,12 +306,12 @@ export const run = harness(async () => {
         global.stage.set_key_focus(null);
     });
     await test('a key typed on the bar while Return, pressed in the menu, is still held does not let its release through', async () => {
-        const E = await fresh();
+        await fresh();
         await focusTopBar();
         await pressKey(Clutter.KEY_Menu);
-        E._menu._getMenuItems().find(i => i.label?.text === 'Reset colors').grab_key_focus();
+        barMenu()._getMenuItems().find(i => i.label?.text === 'Reset colors').grab_key_focus();
         await keyEvent(Clutter.KEY_Return, true);   // the item acts, the menu closes, the focus is back on Activities
-        ok(!E._menu.isOpen && global.stage.key_focus === panel().statusArea.activities, 'menu closed, Activities focused');
+        ok(!barMenu().isOpen && global.stage.key_focus === panel().statusArea.activities, 'menu closed, Activities focused');
         await pressKey(Clutter.KEY_a);
         await keyEvent(Clutter.KEY_Return, false);
         await sleep(600);

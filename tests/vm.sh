@@ -2,7 +2,7 @@
 # The GNOME 51 test VMs (KVM/QEMU): [ONEBAR_VM=<vm>] tests/vm.sh create|start|stop|reset|update|sync|ssh|run|desktop
 #   fedora (default): Fedora 45 (stock GNOME 51, Adwaita); ubuntu: Ubuntu 26.10 (Ubuntu's GNOME 51, Yaru, Ubuntu Dock);
 #   debian: Debian 14 "forky" (testing); opensuse: openSUSE Tumbleweed; arch: Arch Linux. ONEBAR_VM=all: run, stop or update each in turn.
-#   create: first-time setup from the verified cloud image in $DIR/dl (see README): overlay disk, SSH key,
+#   create: first-time setup from the verified cloud image in $DIR/dl (see docs/TESTING.md): overlay disk, SSH key,
 #           cloud-init NoCloud seed (served once on 127.0.0.1), GNOME packages, cloud-init disabled afterwards (its datasource
 #           timeouts would hold sshd back), then the clean snapshot 'ready'. Takes the host lock like run and update.
 #   start / stop: boot headless / shut down cleanly.   reset: (stopped) back to the 'ready' snapshot.
@@ -11,7 +11,7 @@
 #   sync: copy the working tree (without .git) into the VM.   ssh [cmd]: a shell or command in the VM.
 #   run [-v] [filter]: back to the clean snapshot, boot, sync, run tests/run.sh in the VM (ONEBAR_JOBS=3), shut down;
 #           logs and screenshots come back to $DIR/results/. One VM at a time on the host (a lock in ~/VMs; 6 GB each).
-#   desktop: back to the clean snapshot, install this tree's One Bar for the 'onebar' user (enabled; Ubuntu Dock off),
+#   desktop: back to the clean snapshot, install this tree's One Bar (pack.sh's zip) for the 'onebar' user (enabled; Ubuntu Dock off),
 #           GDM logs it in automatically (no password exists; no lock screen), and the VM opens in a QEMU window.
 #           run and desktop refuse to start while any VM's desktop window is open; stop (or closing the window) ends it.
 # Everything lives in $ONEBAR_VM_DIR (~/VMs/one-bar-<name>); SSH is forwarded on 127.0.0.1:$ONEBAR_VM_PORT (2251-2255) only.
@@ -114,10 +114,10 @@ desktop)
     stop; qemu-img snapshot -a ready "$DIR/disk.qcow2"; start; sync_tree
     vm 'bash -s' <<'EOF'
 set -e
-ext=~/.local/share/gnome-shell/extensions/one-bar@user.local
-rm -rf "$ext"; mkdir -p "$ext"; cp -r ~/one-bar/{metadata.json,extension.js,widgets.js,color-picker.js,stylesheet.css,schemas} "$ext"
-glib-compile-schemas "$ext/schemas"
-dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"['one-bar@user.local']\" &&
+rm -rf ~/pack ~/.local/share/gnome-shell/extensions/one-bar@shawnbale.github.io; mkdir -p ~/.local/share/gnome-shell/extensions
+bash ~/one-bar/pack.sh ~/pack >/dev/null   # the zip a user gets from the website (install compiles the schemas; no shell needed)
+gnome-extensions install --force ~/pack/one-bar@shawnbale.github.io.shell-extension.zip
+dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"['one-bar@shawnbale.github.io']\" &&
     gsettings set org.gnome.shell disabled-extensions \"['ubuntu-dock@ubuntu.com']\" &&
     gsettings set org.gnome.desktop.screensaver lock-enabled false && gsettings set org.gnome.desktop.session idle-delay 0"
 for conf in /etc/gdm3/custom.conf /etc/gdm3/daemon.conf /etc/gdm/custom.conf; do [ -e "$conf" ] && break; done   # (Debian: daemon.conf)

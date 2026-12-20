@@ -2,15 +2,21 @@
 // sources, panel state); disable() in the middle of interactions restores the stock panel; a failed
 // enable() or a failing undo still brings the stock panel back.
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import St from 'gi://St';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {AppIcon} from 'resource:///org/gnome/shell/ui/appDisplay.js';
 import {Dash, DashIcon} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
-    parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources,
-    liveHandlers, liveSources, panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets} from './lib.js';
+import {
+    harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
+    parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources, liveHandlers, liveSources,
+    boxes, panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets, barActor, ourDash, barMenu, overflowTray, clockBubble,
+    dragCover, slidOut, pickColor, undoSize, patchUndoDo, failDoAt, undoErrors, bar, registrations, failRegistrationAt,
+    throwingUndos, prefs, shellModule
+} from './lib.js';
 
 const watched = () => [Main.layoutManager.panelBox, panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
     global.stage, panel().statusArea.dateMenu, panel().statusArea.dateMenu.menu, panel().statusArea.quickSettings,
@@ -25,10 +31,10 @@ export const run = harness(async () => {
     const cycle = async pos => {
         await fresh({position: pos, 'auto-hide': true, thickness: 70});
         await sleep(800);
-        ok(inst()._tray && inst()._bubble);
+        ok(overflowTray() && clockBubble());
         await move(...centre(panel().statusArea.dateMenu), 100);
         await sleep(2300);
-        inst()._tray._toggle();
+        overflowTray()._toggle();
         await sleep(400);
         Main.overview.show();
         await sleep(700);
@@ -75,9 +81,9 @@ export const run = harness(async () => {
     // ------------------------------------------------------------------ disable in the middle of things
     await test('disable while the bar is auto-hidden, every position', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos, 'auto-hide': true});
+            await fresh({position: pos, 'auto-hide': true});
             await sleep(1000);
-            ok(E._slidOut, `hidden at ${pos}`);
+            ok(slidOut(), `hidden at ${pos}`);
             await disable();
             same(warm, pos);
         }
@@ -92,11 +98,11 @@ export const run = harness(async () => {
         same(warm, '');
     });
     await test('disable in the middle of a resize drag', async () => {
-        const E = await fresh();
+        await fresh();
         await move(...resizeStrip('bottom'), 120);
         await button(Clutter.BUTTON_PRIMARY, true);
         await move(300, H - 90, 100);
-        ok(E._dragCover, 'dragging');
+        ok(dragCover(), 'dragging');
         await disable();
         eq(global.stage.cursor_type, Clutter.CursorType.INHERIT, 'cursor reset');
         await button(Clutter.BUTTON_PRIMARY, false);
@@ -104,12 +110,12 @@ export const run = harness(async () => {
         same(warm, '');
     });
     await test('disable with the tray popup open puts the indicator back in the stock right box', async () => {
-        const E = await fresh();
+        await fresh();
         await sleep(300);
-        eq(E._tray._button.visible, true, 'tray holds the fake indicator');
-        await click(...centre(E._tray._button));
+        eq(overflowTray()._button.visible, true, 'tray holds the fake indicator');
+        await click(...centre(overflowTray()._button));
         await sleep(400);
-        ok(E._tray.isOpen);
+        ok(overflowTray().isOpen);
         await disable();
         eq(fake.container.get_parent(), panel()._rightBox);
         same(warm, '');
@@ -117,12 +123,12 @@ export const run = harness(async () => {
     await test('disable with the clock bubble, our menu or a stock indicator menu open', async () => {
         let E = await fresh();
         await move(...centre(panel().statusArea.dateMenu), 2500);
-        ok(E._bubble._popup.visible, 'bubble open');
+        ok(clockBubble()._popup.visible, 'bubble open');
         await disable();
         same(warm, 'bubble');
         E = await fresh();
         await rclick(...barBackground());
-        ok(E._menu.isOpen, 'menu open');
+        ok(barMenu().isOpen, 'menu open');
         await disable();
         same(warm, 'menu');
         await fresh();
@@ -148,16 +154,10 @@ export const run = harness(async () => {
 
     // A throw during enable() or in an undo must not leave the stock panel stranded. The Shell puts a
     // failed extension in ERROR state, so these call the extension object directly.
-    const captureErrors = () => {
-        const errors = [], real = globalThis.logError;
-        globalThis.logError = (e, msg) => errors.push(`${msg ?? ''} ${e.message}`);
-        defer(() => (globalThis.logError = real));
-        return errors;
-    };
     await test('a throw early in enable() rolls the shell back to exactly how it was', async () => {
         await fresh();
         await disable();
-        const base = snapshot(), realAddChrome = Main.layoutManager.addChrome, errors = captureErrors();
+        const base = snapshot(), realAddChrome = Main.layoutManager.addChrome, errors = await undoErrors();
         let thrown = false;
         Main.layoutManager.addChrome = () => {
             Main.layoutManager.addChrome = realAddChrome;
@@ -174,7 +174,7 @@ export const run = harness(async () => {
         ok(panel().get_parent() === Main.layoutManager.panelBox, 'panel in the panel box');
         eq(errors, [], 'rollback itself is quiet');
         ext().stateObj.enable();   // and the extension still works afterwards
-        ok(inst()._bar.get_parent(), 'second enable() builds the bar');
+        ok(barActor().get_parent(), 'second enable() builds the bar');
         ext().stateObj.disable();
         await sleep(300);   // the stock panel reallocates
         same(base, 'after enable + disable');
@@ -188,7 +188,7 @@ export const run = harness(async () => {
             if (a.name !== 'panel')   // the stock Dash registers itself the same way
                 return real(a, ...rest);
             global.focus_manager.add_group = real;
-            dash = ext().stateObj._dash;
+            dash = ourDash();
             dash.connect('destroy', () => (dash.gone = true));
             throw new Error('injected');
         };
@@ -205,13 +205,16 @@ export const run = harness(async () => {
     await test('a throwing undo during disable() still puts Main.panel back into panelBox', async () => {
         await fresh();
         await disable();
-        const base = snapshot(), dash = Main.overview.dash, errors = captureErrors();
+        const base = snapshot(), dash = Main.overview.dash, errors = await undoErrors();
         await fresh();
         defer(() => {
             delete dash.set;
             dash.set({visible: true, height: -1});
         });
-        dash.set = () => {
+        const set = dash.set;
+        dash.set = function (props) {   // the undo shows the dash again; the Shell's own state-change handler hides it
+            if (!props.visible)
+                return set.call(this, props);
             delete dash.set;
             throw new Error('injected undo');
         };
@@ -239,26 +242,21 @@ export const run = harness(async () => {
         await fresh();
         await disable();
         await sleep(300);
-        const base = snapshot(), proto = Object.getPrototypeOf(ext().stateObj), realDo = proto._do, realLog = globalThis.logError;
-        const logged = [];
-        globalThis.logError = (e, ...a) => (logged.push(String(e)), realLog(e, ...a));   // disable() logs an undo that throws
-        defer(() => ((proto._do = realDo), (globalThis.logError = realLog)));
+        const base = snapshot(), logged = await undoErrors();   // (disable() reports an undo that throws)
+        let restore = () => {};
+        defer(() => restore());
+        const changes = (await registrations(() => (ext().stateObj.enable(), ext().stateObj.disable())))
+            .filter(([, kind]) => kind === 'do').length;
         let step = 1;
         for (; ; step++) {
-            let n = 0;
-            proto._do = function (change, undo) {
-                if (++n !== step)
-                    return realDo.call(this, change, undo);
-                this._undo.push(undo);
-                throw new Error('injected');
-            };
+            restore = await failDoAt(step);
             let thrown = null;
             try {
                 ext().stateObj.enable();
             } catch (e) {
                 thrown = e.message;
             }
-            proto._do = realDo;
+            restore();
             if (thrown === null) {   // past the last step: it enabled
                 ext().stateObj.disable();
                 break;
@@ -268,11 +266,144 @@ export const run = harness(async () => {
             same(base, `after a throw at step ${step}`);
             eq(logged, [], `no undo failed after a throw at step ${step}`);
         }
-        ok(step > 30, `every step was tried (${step - 1})`);
+        eq(step - 1, changes, 'every undoable change of every module was tried');
         await sleep(300);
         same(base, 'after the sweep');
     });
-    await test('a throw inside the build() of the tray or the clock bubble, after its popup exists, leaves no trace', async () => {
+    await test('every module registers its changes through its own UndoStack, so the fault injection reaches them all', async () => {
+        await fresh();
+        await disable();
+        const list = await registrations(() => (ext().stateObj.enable(), ext().stateObj.disable()));
+        const owners = kind => [...new Set(list.filter(r => r[1] === kind).map(r => r[0]))].sort();
+        eq(owners('do'), ['AutoHide', 'Bar', 'Clock', 'ClockBubble', 'Colors', 'EdgeResize', 'OverflowTray', 'OverviewDashHider',
+            'OwnDash', 'QuickSettingsTweaks', 'SettingsMenu', 'StatusAreaTweaks']);
+        eq(owners('add'), ['AutoHide', 'Bar', 'Clock', 'ClockBubble', 'Colors', 'DashPatches', 'OverflowTray']);
+        ok(list.length >= 65, `registrations: ${list.length}`);
+    });
+    await test('disable() undoes in the order the Shell needs: boxes, panel, tracking, bar last; the settings handler before the menu', async () => {
+        await fresh();
+        const lm = Main.layoutManager, B = bar(), events = [], restores = [];
+        let recording = false;
+        const note = tag => recording && events.push(tag);
+        const wrap = (object, name, tag, when = () => true) => {
+            const real = object[name], own = Object.hasOwn(object, name);
+            object[name] = function (...args) {
+                if (when(...args))
+                    note(tag);
+                return real.apply(this, args);
+            };
+            restores.push(() => (own ? (object[name] = real) : delete object[name]));
+        };
+        defer(() => restores.forEach(restore => restore()));
+        const classes = {};
+        for (const [file, names] of Object.entries({autoHide: ['AutoHide'], clock: ['Clock'], colors: ['Colors'],
+            dash: ['OwnDash', 'OverviewDashHider'], dashPatches: ['DashPatches'], edgeResize: ['EdgeResize'],
+            overflowTray: ['OverflowTray'], clockBubble: ['ClockBubble'], quickSettingsTweaks: ['QuickSettingsTweaks'],
+            settingsMenu: ['SettingsMenu'], statusAreaTweaks: ['StatusAreaTweaks'], bar: ['Bar']})) {
+            const mod = await shellModule(`shell/${file}.js`);
+            names.forEach(name => (classes[name] = mod[name]));
+        }
+        for (const name of Object.keys(classes))
+            if (name !== 'Bar')
+                wrap(classes[name].prototype, 'destroy', `${name}.destroy`);
+        wrap(classes.Bar.prototype, '_setOrientation', 'orientation(false)', vertical => !vertical);
+        wrap(classes.EdgeResize.prototype, 'endDrag', 'endDrag');
+        wrap(classes.StatusAreaTweaks.prototype, 'setPopupSides', 'popupSides(top)', side => side === St.Side.TOP);
+        for (const [object, tag] of [[B._settings, 'settings'], [global.stage, 'stage'], [lm, 'layoutManager'],
+            [global.display, 'display']])
+            wrap(object, 'disconnectObject', `${tag} handlers off`, owner => owner === B);
+        wrap(lm, 'trackChrome', 'panelBox tracked', (actor, flags) => actor === lm.panelBox && flags.affectsStruts);
+        wrap(lm.panelBox, 'insert_child_at_index', 'panel back in panelBox', actor => actor === panel());
+        wrap(panel(), 'insert_child_at_index', 'boxes back in panel', actor => B._boxes.includes(actor));
+        B.actor.connect('destroy', () => note('bar destroyed'));
+        // The hider puts the overview's dash back only after its handler for other extensions' changes is gone.
+        wrap(Main.extensionManager, 'disconnectObject', 'extension handler off', owner => owner === B._hider);
+        wrap(Main.overview.dash, 'set', 'overview dash shown', props => props.visible === true);
+        recording = true;
+        await disable();
+        recording = false;
+        const at = tag => {
+            ok(events.includes(tag), `${tag} happened: ${events}`);
+            return events.indexOf(tag);
+        };
+        const before = (a, b) => ok(at(a) < at(b), `${a} before ${b}: ${events}`);
+        // The final group first, with every handler still connected.
+        const group = ['endDrag', 'OverflowTray.destroy', 'ClockBubble.destroy', 'orientation(false)', 'popupSides(top)'];
+        group.slice(1).forEach((tag, i) => before(group[i], tag));
+        for (const tag of ['settings handlers off', 'stage handlers off', 'layoutManager handlers off', 'QuickSettingsTweaks.destroy',
+            'Clock.destroy', 'StatusAreaTweaks.destroy', 'EdgeResize.destroy'])
+            before('popupSides(top)', tag);
+        before('orientation(false)', 'Clock.destroy');   // the clock's stock text and wrapping go back after the last fit
+        before('orientation(false)', 'Colors.destroy');   // the last paint, then the colors are taken out
+        // The menu and the colors after the handlers that could reach them; the hide timer after everything that arms it.
+        before('settings handlers off', 'SettingsMenu.destroy');
+        before('stage handlers off', 'AutoHide.destroy');
+        before('layoutManager handlers off', 'AutoHide.destroy');
+        before('OverflowTray.destroy', 'AutoHide.destroy');
+        before('SettingsMenu.destroy', 'Colors.destroy');
+        before('Colors.destroy', 'AutoHide.destroy');
+        before('AutoHide.destroy', 'DashPatches.destroy');
+        // The dash is patched and used until the boxes are back; the bar goes last.
+        before('DashPatches.destroy', 'OverviewDashHider.destroy');
+        before('extension handler off', 'overview dash shown');
+        before('OverviewDashHider.destroy', 'boxes back in panel');
+        before('boxes back in panel', 'panel back in panelBox');
+        before('panel back in panelBox', 'panelBox tracked');
+        before('panelBox tracked', 'OwnDash.destroy');
+        before('OwnDash.destroy', 'bar destroyed');
+    });
+    await test('a throw right after any registration (a change that ran, or an undo added) rolls back to the stock shell', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const base = snapshot(), logged = await undoErrors();
+        let restore = () => {};
+        defer(() => restore());
+        const total = (await registrations(() => (ext().stateObj.enable(), ext().stateObj.disable()))).length;
+        for (let step = 1; step <= total; step++) {
+            restore = await failRegistrationAt(step);
+            let thrown = null;
+            try {
+                ext().stateObj.enable();
+            } catch (e) {
+                thrown = e.message;
+            }
+            restore();
+            eq(thrown, 'injected', `registration ${step} of ${total} rethrown`);
+            eq(ext().stateObj._bar, null, `nothing kept after ${step}`);
+            await sleep(150);
+            same(base, `after a throw after registration ${step}`);
+            eq(logged, [], `no undo failed after registration ${step}`);
+        }
+    });
+    await test('an undo that throws (after its work) at any registration leaves every other undo run and the stock shell back', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const base = snapshot(), logged = await undoErrors();
+        let stop = () => {};
+        defer(() => stop());
+        const probe = await throwingUndos(-1);   // none throws: counts the undos
+        ext().stateObj.enable();
+        const total = probe.total();
+        ext().stateObj.disable();
+        probe.restore();
+        ok(total >= 65, `undos: ${total}`);
+        for (let which = 1; which <= total; which++) {
+            const hook = await throwingUndos(which);
+            stop = hook.restore;
+            ext().stateObj.enable();
+            const built = hook.total();
+            ext().stateObj.disable();
+            hook.restore();
+            eq(hook.calls.n, built, `every undo was called when undo ${which} threw`);
+            eq(logged.length, 1, `exactly the failing undo ${which} is reported`);
+            logged.length = 0;
+            await sleep(150);
+            same(base, `after undo ${which} threw`);
+        }
+    });
+    await test('a throw inside the constructor of the tray or the clock bubble, after its popup exists, leaves no trace', async () => {
         const {OverflowTray} = await widgets(), menu = panel().statusArea.dateMenu.menu, sweep = OverflowTray.prototype._sweep;
         for (const [name, arm, disarm] of [
             ['tray', () => (OverflowTray.prototype._sweep = () => {
@@ -289,11 +420,61 @@ export const run = harness(async () => {
             defer(disarm);
             failedEnable(disarm);
             await sleep(300);
-            same(base, `after a throw in the ${name}'s build()`);
+            same(base, `after a throw in the ${name}'s constructor`);
             eq(liveHandlers(...watched()), handlers, `no handler left by the ${name}`);
         }
     });
-    await test('a throw halfway through _patchDash (its 2nd override) leaves no stock method patched', async () => {
+    await test('the tray or the bubble switched on at run time, with a constructor that throws halfway, leaves nothing and works the next time', async () => {
+        const {OverflowTray} = await widgets(), sweep = OverflowTray.prototype._sweep;
+        for (const [key, name, arm, disarm] of [
+            ['overflow-tray', '_tray', () => (OverflowTray.prototype._sweep = () => {
+                throw new Error('injected');
+            }), () => (OverflowTray.prototype._sweep = sweep)],
+            ['clock-bubble', '_bubble', () => (panel().statusArea.dateMenu.menu.connectObject = () => {
+                throw new Error('injected');
+            }), () => delete panel().statusArea.dateMenu.menu.connectObject]]) {
+            await fresh({'auto-hide': true, [key]: false});
+            await sleep(300);
+            // Only what the tray and the bubble touch. (Not snapshot(): the bar is on, so its own geometry moves, and the
+            // stock panel, off the stage now, cannot be measured: St logs an error.)
+            const traces = () => ({
+                boxKids: boxes().map(box => box.get_children().map(child => child.name || child.constructor.name)),
+                uiKids: Main.uiGroup.get_n_children(), tracked: Main.layoutManager._trackedActors.length,
+                arrows: Object.entries(panel().statusArea).map(([role, area]) => [role, area.menu?._boxPointer?._arrowSide]),
+            });
+            const base = traces(), handlers = liveHandlers(...watched()), real = settings().get_boolean;
+            // The setting is read as on only inside this test's own _apply() calls: a throw in the 'changed' handler
+            // would be logged as an error.
+            settings().get_boolean = k => k === key || real.call(settings(), k);
+            defer(() => delete settings().get_boolean);
+            defer(disarm);
+            arm();
+            let thrown = null;
+            try {
+                bar()._apply();
+            } catch (e) {
+                thrown = e.message;
+            }
+            disarm();
+            eq(thrown, 'injected', `${key}: _apply() rethrows the failure`);
+            eq(bar()[name], null, `${key}: the field stays null`);
+            eq(traces(), base, `${key}: no button, popup or indicator moved after the throw`);
+            eq(liveHandlers(...watched()), handlers, `${key}: no handler left`);
+            await parkPointer();
+            bar()._autoHide.schedule();
+            await sleep(1000);
+            ok(slidOut(), `${key}: auto-hide still hides the bar`);
+            bar()._apply();
+            ok(bar()[name], `${key}: switched on again, it is made`);
+            delete settings().get_boolean;
+            bar()._apply();
+            eq(bar()[name], null, `${key}: switched off, it is gone`);
+            await sleep(300);
+            eq(traces(), base, `${key}: after switching on and off`);
+            eq(liveHandlers(...watched()), handlers, `${key}: no handler left after switching on and off`);
+        }
+    });
+    await test('a throw halfway through the dash patches (its 2nd override) leaves no stock method patched', async () => {
         await fresh();
         await disable();
         const base = snapshot(), real = InjectionManager.prototype.overrideMethod, popupMenu = DashIcon.prototype.popupMenu;
@@ -351,7 +532,7 @@ export const run = harness(async () => {
                 await sleep(300);
         };
         let E = await fresh();
-        E._dash.connect('destroy', d => dead.add(d));
+        ourDash().connect('destroy', d => dead.add(d));
         await drag(6);
         ok(Main.overview._inItemDrag, 'item drag running');
         await disable();
@@ -361,7 +542,7 @@ export const run = harness(async () => {
         eq([Main.modalCount, Main.overview._inItemDrag], [0, false], 'no modal, overview drag over');
         // A drag that started elsewhere (an app-grid icon): the overview tells every Dash.
         E = await fresh();
-        E._dash.connect('destroy', d => dead.add(d));
+        ourDash().connect('destroy', d => dead.add(d));
         const src = {};
         Main.overview.beginItemDrag(src);
         await disable();
@@ -384,21 +565,22 @@ export const run = harness(async () => {
         ok(DashIcon.prototype.popupMenu === patched, 'the AppIcon patch reaches DashIcon');
     });
     await test('quick-settings indicators coming and going while enabled do not grow the undo list', async () => {
-        const E = await fresh(), n0 = E._undo.length;
+        await fresh();
+        const n0 = undoSize();
         for (let i = 0; i < 200; i++) {
             const ind = new QuickSettings.SystemIndicator();
             ind._addIndicator().icon_name = 'dialog-information-symbolic';
             panel().statusArea.quickSettings.addExternalIndicator(ind);
             ind.destroy();
         }
-        ok(E._undo.length - n0 < 10, `undo entries grew by ${E._undo.length - n0}`);
+        ok(undoSize() - n0 < 10, `undo entries grew by ${undoSize() - n0}`);
         await disable();
     });
     // Another extension destroys the stock Activities button while One Bar runs.
     await test('Activities destroyed while enabled: settings changes and disable() still restore the stock boxes, clock and menus', async () => {
         await fresh({position: 'left'});
         await disable();
-        const base = snapshot(), errors = captureErrors();
+        const base = snapshot(), errors = await undoErrors();
         await fresh({position: 'left'});
         panel().statusArea.activities.destroy();
         defer(async () => {   // the Panel builds a new Activities button when it is missing
@@ -437,36 +619,32 @@ export const run = harness(async () => {
         await fresh();
         await disable();
         await sleep(300);
-        const stock = panelBoxTracking(), base = snapshot(), proto = Object.getPrototypeOf(ext().stateObj), realDo = proto._do, realTrack = lm.trackChrome;
+        const stock = panelBoxTracking(), base = snapshot(), realTrack = lm.trackChrome;
         eq(stock.map(f => [f.affectsStruts, f.trackFullscreen]), [[true, true]], 'one record, stock flags');
-        defer(() => ((proto._do = realDo), (lm.trackChrome = realTrack), lm.panelBox.set_height(-1)));
-        // Which _do (in order) is the panelBox's: the one whose code names `track`.
+        let restore = () => {};
+        defer(() => (restore(), (lm.trackChrome = realTrack), lm.panelBox.set_height(-1)));
+        // Which undoable change (in order) is the panelBox's: the one whose code names `track`.
         let step = 0, n = 0;
-        proto._do = function (change, undo) {
-            String(change).includes('track(') && (step = n + 1);
+        restore = await patchUndoDo((register, change, undo) => {
             n++;
-            return realDo.call(this, change, undo);
-        };
+            if (String(change).includes('_trackPanelBox(false)'))
+                step = n;
+            return register(change, undo);
+        });
         ext().stateObj.enable();
-        proto._do = realDo;
+        restore();
         eq(panelBoxTracking().map(f => f.affectsStruts), [false], 'on: no strut');
         ext().stateObj.disable();
         eq(panelBoxTracking(), stock, 'after a plain disable');
         for (const where of ['before', 'inside', 'after']) {
-            let m = 0;
             if (where === 'inside')   // untracked, then the tracking throws
                 lm.trackChrome = () => {
                     lm.trackChrome = realTrack;
                     throw new Error('injected');
                 };
             else
-                proto._do = function (change, undo) {
-                    if (++m !== step + (where === 'before' ? -1 : 1))
-                        return realDo.call(this, change, undo);
-                    this._undo.push(undo);
-                    throw new Error('injected');
-                };
-            failedEnable(() => ((proto._do = realDo), (lm.trackChrome = realTrack)));
+                restore = await failDoAt(step + (where === 'before' ? -1 : 1));
+            failedEnable(() => (restore(), (lm.trackChrome = realTrack)));
             await sleep(200);
             eq(panelBoxTracking(), stock, `after a throw ${where} the change`);
             same(base, `after a throw ${where} the change`);
@@ -486,8 +664,8 @@ export const run = harness(async () => {
         await disable();
         const base = snapshot();
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos});
-            E._menu.open();
+            await fresh({position: pos});
+            barMenu().open();
             await disable();
             await sleep(400);
             same(base, pos);
@@ -501,7 +679,7 @@ export const run = harness(async () => {
         // A renamed private: our Dash's _showAppsIcon reads undefined in enable() itself (the 2nd of the five actors moved).
         Object.defineProperty(Dash.prototype, '_showAppsIcon', {configurable: true,
             get() {
-                return new Error().stack.split('\n')[1].startsWith('enable') ? undefined : this._libShowApps;
+                return new Error().stack.includes('_moveBoxesIn') ? undefined : this._libShowApps;
             },
             set(v) {
                 this._libShowApps = v;
@@ -519,5 +697,205 @@ export const run = harness(async () => {
         await sleep(300);
         same(base, 'after the failed enable');
         ok(panel().statusArea.activities?.container.get_parent() === panel()._leftBox, 'Activities in the stock left box');
+    });
+
+    // ------------------------------------------------------------------ what disable() leaves, and late callbacks
+    // Objects, functions and timer ids still reachable from the extension object (EGO: nothing may be kept after disable()).
+    const kept = e => Object.keys(e).filter(k => k !== 'metadata' &&
+        (e[k] !== null && ['object', 'function'].includes(typeof e[k]) || /timer|source/i.test(k) && e[k]));
+    // The actors that can carry a marker property of ours: each indicator's first child, the workspace dots and the dash's dots.
+    const markable = () => [...Object.values(panel().statusArea).map(a => a?.get_first_child?.()),
+        ...(panel().statusArea.activities?.get_first_child()?.get_children().map(a => a?._dot) ?? []),
+        ...(ourDash()?._box.get_children().map(c => c.child?._dot) ?? [])].filter(Boolean);
+    const marked = () => markable().filter(a => Object.keys(a).some(k => k.startsWith('_oneBar')));
+
+    await test('disable() twice, or at once after a failed enable(), is harmless and keeps nothing; the next enable() works', async () => {
+        const base = (await fresh(), await disable(), snapshot()), errors = await undoErrors();
+        const E = ext().stateObj;
+        E.disable();   // not enabled
+        for (const arm of [false, true]) {
+            let real;
+            if (arm) {   // enable() fails at the Dash, deep inside
+                real = Main.layoutManager.trackChrome;
+                Main.layoutManager.trackChrome = () => {
+                    Main.layoutManager.trackChrome = real;
+                    throw new Error('injected');
+                };
+                defer(() => (Main.layoutManager.trackChrome = real));
+                failedEnable(() => (Main.layoutManager.trackChrome = real));
+            } else {
+                E.enable();
+            }
+            E.disable();
+            E.disable();
+            eq(kept(E), [], `kept after disable() twice (failed enable: ${arm})`);
+            await sleep(300);
+            same(base, `after disable() twice (failed enable: ${arm})`);
+        }
+        await fresh({position: 'right'});
+        ok(barActor().get_parent(), 'enable() after all that builds the bar');
+        await disable();
+        eq(errors, [], 'nothing failed');
+    });
+
+    await test('the extension keeps nothing after a throw at any step of enable() either', async () => {
+        await fresh();
+        await disable();
+        const E = ext().stateObj;
+        let restore = () => {};
+        defer(() => restore());
+        const left = [];
+        for (let step = 1; step < 60; step++) {
+            restore = await failDoAt(step);
+            let thrown = false;
+            try {
+                E.enable();
+            } catch {
+                thrown = true;
+            }
+            restore();
+            if (!thrown) {
+                E.disable();
+                break;
+            }
+            kept(E).length && left.push(`${step}: ${kept(E)}`);
+            E.disable();   // a second one after the rollback
+        }
+        eq(left, [], 'fields still set after a failed enable()');
+    });
+
+    await test('a color picker answering after disable(), or after a newer one, changes no setting and logs nothing', async () => {
+        await fresh({'text-color': ''});
+        const errors = await undoErrors(), realNew = Gio.Subprocess.new, answers = [];
+        const key = () => settings().get_string('text-color');
+        Gio.Subprocess.new = () => ({force_exit() {}, communicate_utf8_async(_a, _b, cb) {
+            answers.push(() => cb(this, null));
+        }, communicate_utf8_finish: () => [true, '#00ff00', '']});
+        defer(() => (Gio.Subprocess.new = realNew));
+        const s = settings();
+        pickColor('text-color', 'T');
+        pickColor('text-color', 'T');   // the first is replaced
+        answers[0]();
+        eq(key(), '', 'a replaced picker is dropped');
+        answers[1]();
+        eq(key(), 'rgba(0,255,0,1)', 'the current one is taken');
+        s.set_string('text-color', '');
+        pickColor('text-color', 'T');
+        await disable();
+        answers[2]();
+        eq(s.get_string('text-color'), '', 'a picker answering after disable() writes nothing');
+        eq(errors, [], 'and logs nothing');
+        s.reset('text-color');
+    });
+
+    await test('disable() during the slide animation, with a hide timer and a tray sweep pending, leaves no late error', async () => {
+        const errors = await undoErrors();
+        for (const pos of ['bottom', 'left']) {
+            const E = await fresh({position: pos, 'auto-hide': true});
+            await sleep(1000);
+            await move(...sliver(pos), 60);   // the bar slides in
+            await parkPointer(30);   // and the hide timer starts
+            const extra = addFake('right');   // the tray's idle sweep is queued
+            const hand = overflowTray(), autoHide = bar()._autoHide;
+            await disable();
+            extra.destroy();
+            await sleep(1200);   // the 200 ms animation and the 600 ms timer
+            ok(!hand._sweepSource && !autoHide._hideTimer, 'no source id is kept');
+            eq(kept(E), [], `kept at ${pos}`);
+        }
+        eq(errors, [], 'no late callback failed');
+    });
+
+    await test('markers: removed when the text color is reset or the position changes, and a foreign style or alignment stays', async () => {
+        await fresh({position: 'left', 'text-color': '#ff0000'});
+        const E = inst();
+        await sleep(300);
+        const centred = marked().find(a => a._oneBarCentred);
+        ok(centred, 'a vertical bar centres some indicator');
+        const dots = () => [...panel().statusArea.activities.get_first_child().get_children()].map(a => a._dot).filter(Boolean);
+        const dot = dots()[0], plainStyle = dot.style.replace(dot._oneBarStyle, '');
+        dot.style = `${dot.style}border: 1px solid blue;`;   // another extension adds to it
+        const foreign = dot.style.replace(dot._oneBarStyle, '');
+        settings().set_string('text-color', '');   // reset: our part of the dot's style goes, the marker with it
+        await sleep(300);
+        ok(!('_oneBarStyle' in dot), 'no style marker on a dot after the reset');
+        eq(dot.style, foreign, 'the foreign style stays');
+        settings().set_string('text-color', '#00ff00');
+        await sleep(300);
+        ok(dot._oneBarStyle && dot.style.includes('border: 1px solid blue;'), 'the color is back, in front of the foreign style');
+        // Another extension aligns the centred child itself: it stays so in the bar going horizontal and vertical again.
+        const own = Clutter.ActorAlign.START;
+        centred.x_align = own;
+        defer(() => (centred.x_align = Clutter.ActorAlign.FILL));
+        for (const pos of ['bottom', 'top', 'right', 'left', 'bottom'])
+            settings().set_string('position', pos), await sleep(300), eq(centred.x_align, own, `foreign alignment at ${pos}`);
+        ok(!('_oneBarCentred' in centred), 'no centring marker in a horizontal bar');
+        settings().set_string('position', 'left');
+        await sleep(300);
+        await disable();
+        eq(marked().length, 0, 'no marker after disable()');
+        ok(!('_oneBarStyle' in dot) && dot.style === foreign, `the dot keeps the foreign style only: ${dot.style} (was ${plainStyle})`);
+        eq(centred.x_align, own, 'the foreign alignment is still there');
+        await enable();
+        await sleep(300);
+        ok(marked().length > 0 && E === inst(), 'markers are set again by the next enable()');
+        await disable();
+        eq(marked().length, 0, 'and gone again');
+    });
+    await test('disable() in the middle of a slider drag stores the thickness it reached, the menu open or not', async () => {
+        for (const menuOpen of [false, true]) {
+            await fresh({thickness: 40});
+            const thickness = bar()._thickness;
+            if (menuOpen)
+                barMenu().open();
+            thickness.begin();
+            thickness.setLive(90);
+            eq([prefs().get_int('thickness'), thickness.isLive], [40, true], 'live, not stored yet');
+            await disable();
+            eq(prefs().get_int('thickness'), 90, `stored (menu open: ${menuOpen})`);
+            ok(!thickness.isLive, 'the drag is over');
+        }
+    });
+    await test('a quick-settings system indicator that arrives while enabled is hooked once and goes back last on disable()', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const qs = panel().statusArea.quickSettings, sys = qs._system, box = qs._indicators;
+        const order = () => box.get_children().map(c => c === sys ? 'system' : c.constructor.name);
+        const stock = order(), base = snapshot();
+        box.remove_child(sys);   // as at login: created, not yet added
+        defer(() => sys.get_parent() || box.add_child(sys));
+        await enable();
+        const undo0 = undoSize();
+        box.add_child(sys);
+        await sleep(200);
+        ok(undoSize() - undo0 <= 4, `hooked once: ${undoSize() - undo0} undos`);
+        const power = box.get_children().filter(c => c.icon_name === 'system-shutdown-symbolic')[0];
+        ok(power, 'our power icon is there');
+        const last = box.get_children().filter(c => c.visible).at(-1);
+        ok(last === power || last === sys, 'the power glyph or the system indicator ends the group');
+        await disable();
+        await sleep(300);
+        eq(order(), stock, 'the stock order is back');
+        same(base, 'after the late indicator');
+    });
+    await test('enable, change settings, disable, enable with other settings: nothing of the first build is left', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const base = snapshot(), errors = await undoErrors();
+        for (const over of [{position: 'left', 'overflow-tray': false}, {position: 'top', 'clock-bubble': false, 'auto-hide': true},
+            {position: 'right', 'overflow-tray': false, 'clock-bubble': false}, {position: 'bottom', thickness: 128}]) {
+            await fresh(over);
+            const E = bar();
+            settings().set_string('position', over.position === 'left' ? 'bottom' : 'left');
+            settings().set_boolean('overflow-tray', true);
+            await sleep(300);
+            await disable();
+            await sleep(200);
+            same(base, `after ${JSON.stringify(over)}`);
+            eq(Object.keys(E).filter(k => E[k] !== null), [], 'the destroyed bar keeps nothing');
+        }
+        eq(errors, [], 'nothing failed');
     });
 });

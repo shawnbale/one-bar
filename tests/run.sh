@@ -12,7 +12,7 @@
 # Exit status 1 on: a FAIL line, a missing SUMMARY (crash/timeout), a GLib source removed twice from our files
 # (lib.js logs BAD-REMOVE), or any gnome-shell JS ERROR/WARNING/CRITICAL record that is not known Shell noise (NOISE).
 # A record is its first line plus its stack ('#N' lines, or a JS ERROR's 'fn@file:line' lines); it is never noise when
-# its innermost frame is in extension.js or widgets.js. Exit status 2: setup failed, or the filter's self-test did.
+# its innermost frame is in a .js file of the extension. Exit status 2: setup failed, or the filter's self-test did.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VERBOSE=; [ "$1" = -v ] && { VERBOSE=1; shift; }
 FILTER=${1:-}
@@ -30,7 +30,7 @@ run_one() {   # run_one file
   local T=$OUT/$n R try pid
   local MON='--virtual-monitor 1920x1080'; [ "$n" = multimon ] && MON+=' --virtual-monitor 1280x720'
   mkdir -p "$T/data/gnome-shell/extensions" "$T/data/applications" "$T/shots"
-  ln -s "$ROOT" "$T/data/gnome-shell/extensions/one-bar@user.local"
+  ln -s "$ROOT" "$T/data/gnome-shell/extensions/one-bar@shawnbale.github.io"
   # 70 dummy apps, sorted after the real ones: the 30- and 60-favourites tests need that many apps (Fedora's GNOME has fewer than
   # 30, openSUSE Tumbleweed's minimal GNOME has 34 in all, too few for the 60-favourites overflow test).
   for i in $(seq -w 70); do printf '[Desktop Entry]\nType=Application\nName=Test %s\nExec=true\nIcon=application-x-executable\n' "$i" \
@@ -74,18 +74,21 @@ run_one() {   # run_one file
 #   "Received property Actions with type aa{sv}": Debian testing, about 80 s after the shells start, in every running shell at the same
 #   instant; also in three stock shells on a VM without One Bar. No JS stack. Probably power-profiles-daemon (its activation times out first).
 #   These are raised by stock code (resource:///org/gnome/shell/ui, Gvc), never from our files (the filter still reports a record
-#   whose innermost frame is in extension.js or widgets.js).
+#   whose innermost frame is in a .js file of the extension).
 NOISE='AT-SPI: Error retrieving accessibility bus address|MalcontentTimer1[.]Child[.]Error[.]Busy|ubuntu-dock|dashtodock|DockDash|Gjs_ui_appDisplay_FolderIcon|is not part of the IconGrid|property "children", (this[.]_pages[[]pageIndex[]]|page) is undefined|firstIcon[.]icon|NM[.]Object::client|transient scope|PipeWire|libmutter|Source ID [0-9]+ was not found|Could not load a pixbuf from icon theme|Gvc-WARNING [*][*]: [0-9:.]+: Failed to connect context: Connection refused|The name org[.]gnome[.]Shell[.]CalendarServer was not provided by any [.]service files|Received property Actions with type aa[{]sv[}] does not match expected type as in the expected interface'
 # Ubuntu Dock prints these for its own widgets at an ubuntu-mode startup, with or without One Bar (login.test.js only).
 NOISE_LOGIN='st_widget_get_theme_node called on the widget'
 
+# A file of ours: any .js file of the extension directory (modules in sub-directories too).
+# (The tests run from their real path, never from the uuid directory, so a frame in tests/ does not match.)
+OURS='one-bar@shawnbale[.]github[.]io/([^/]+/)*[^/]+[.]js'
 # problems log noise [pre]: the log's records that are not noise, then the BAD-REMOVEs from our files. Records printed
 # before the script started (lib.js logs 'HARNESS started') are the stock shell's own startup, without One Bar, and are
 # skipped unless `pre` is set (login.test.js: the shell enables One Bar during that startup).
 problems() {
-  awk -v noise="$2" -v pre="$3" '
+  awk -v noise="$2" -v pre="$3" -v ours="$OURS" '
     function flush() {
-      if (rec != "" && (started || pre) && (rec !~ noise || top ~ /one-bar@user[.]local\/(extension|widgets)[.]js/))
+      if (rec != "" && (started || pre) && (rec !~ noise || top ~ ours))
         print substr(rec, 1, 400)
       rec = top = ""
     }
@@ -95,7 +98,7 @@ problems() {
     /^(== Stack trace|#[0-9]+ |[^ ]*@(resource|file):)/ && rec != "" { rec = rec "\n    " substr($0, 1, 200); next }
     { flush() }
     END { flush() }' "$1"
-  grep -E 'BAD-REMOVE.*one-bar@user\.local/(extension|widgets)\.js' "$1" | cut -c1-300
+  grep -E "BAD-REMOVE.*$OURS" "$1" | cut -c1-300
 }
 
 # every_problem log noise [pre]: problems of the log and of the logs of its stalled tries (log.try1, ...: an error from our
@@ -104,7 +107,8 @@ every_problem() { local l; for l in "$1" "$1".try*; do [ -e "$l" ] && problems "
 
 # The filter's self-test: noise from stock code passes, the same message raised in our files does not.
 self_test() {
-  local d E=file:///x/one-bar@user.local/extension.js W=file:///x/one-bar@user.local/widgets.js
+  local d E=file:///x/one-bar@shawnbale.github.io/extension.js W=file:///x/one-bar@shawnbale.github.io/shell/clockBubble.js
+  local M=file:///x/one-bar@shawnbale.github.io/ui/panel/bar.js
   d=$(mktemp -d -p "$BASE" onebar-selftest.XXXXXX)
   local H='(gnome-shell:1): Gjs-CRITICAL **: 12:00:00.000: JS ERROR: TypeError: firstIcon.icon is null'
   local C='(gnome-shell:1): St-CRITICAL **: 12:00:00.000: st_widget_get_theme_node called on the widget [StLabel] which is not in the stage.'
@@ -119,9 +123,13 @@ self_test() {
   local K='(gnome-shell:1): GNOME Shell-CRITICAL **: 12:00:00.000: Gio.DBusError: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.gnome.Shell.CalendarServer was not provided by any .service files'
   printf '%s\n' "$G" "$K" '' >"$d/vmnoise"
   printf '%s\n' "$K" "f@$E:10:3" '' >"$d/ourscal"
+  printf '%s\n' "$C" "#0   7ffd b   $M:5 (1 @ 2)" '' >"$d/oursmod"
+  printf '%s\n' "GNOME Shell-Message: BAD-REMOVE 5 f@$M:1:1 <- x" >"$d/removemod"
   local ok=1
   [ -z "$(problems "$d/vmnoise" "$NOISE" 1)" ] || { echo "self-test: the VMs' Gvc/CalendarServer noise was reported"; ok=; }
   [ -n "$(problems "$d/ourscal" "$NOISE" 1)" ] || { echo "self-test: a CalendarServer error raised in our files was not reported"; ok=; }
+  [ -n "$(problems "$d/oursmod" "$NOISE|$NOISE_LOGIN" 1)" ] || { echo "self-test: noise raised in a module of a sub-directory was not reported"; ok=; }
+  [ -n "$(problems "$d/removemod" "$NOISE" 1)" ] || { echo "self-test: BAD-REMOVE from a module of a sub-directory was not reported"; ok=; }
   [ -z "$(problems "$d/stock" "$NOISE|$NOISE_LOGIN" 1)" ] || { echo "self-test: stock noise was reported"; ok=; }
   for t in ours1 ours2; do
     [ -n "$(problems "$d/$t" "$NOISE|$NOISE_LOGIN" 1)" ] || { echo "self-test: noise raised in our files ($t) was not reported"; ok=; }

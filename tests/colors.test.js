@@ -8,21 +8,24 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {harness, test, ok, eq, defer, fresh, disable, inst, sleep, rect, setPref, prefs, click, pressKey, closeMenu, showMenu, snapshot, same,
-    clientWindow, interfaceSettings, addIndicator, notify, look, label, dot, parkPointer, POSITIONS} from './lib.js';
+import {
+    harness, test, ok, eq, defer, fresh, disable, sleep, rect, setPref, prefs, click, pressKey, closeMenu, showMenu, snapshot,
+    same, clientWindow, interfaceSettings, addIndicator, notify, look, label, dot, parkPointer, POSITIONS, barActor, ourDash,
+    barMenu, overflowTray, colorPicker
+} from './lib.js';
 
 const RED = '#e01b24', BLUE = 'rgb(26,95,180)', BLUE_HEX = '#1a5fb4ff', RED_HEX = '#e01b24ff';
 const area = () => Main.panel.statusArea;
 const fg = a => a.get_theme_node().get_foreground_color().to_string();
 const bg = a => a.get_theme_node().get_background_color().to_string();
 const dots = () => area().activities.get_first_child().get_children().map(d => d._dot);   // the workspace dots
-const runningDots = () => inst()._dash._box.get_children().map(c => c.child?._dot).filter(Boolean);
+const runningDots = () => ourDash()._box.get_children().map(c => c.child?._dot).filter(Boolean);
 // Every single-color part of the bar and how its color is read.
 const parts = () => ({clock: fg(label()), quickSettings: fg(area().quickSettings._indicators.get_children().find(c => c.visible)),
-    showApps: fg(inst()._dash._showAppsIcon.icon.icon ?? inst()._dash._showAppsIcon.icon), unread: fg(dot()), arrow: inst()._tray ? fg(inst()._tray._icon) : [],
+    showApps: fg(ourDash()._showAppsIcon.icon.icon ?? ourDash()._showAppsIcon.icon), unread: fg(dot()), arrow: overflowTray() ? fg(overflowTray()._icon) : [],
     workspaceDots: dots().map(bg), runningDots: runningDots().map(bg)});
 const flat = p => [...new Set(Object.values(p).flat())];
-const item = text => inst()._menu._getMenuItems().find(i => i.label?.text === text);
+const item = text => barMenu()._getMenuItems().find(i => i.label?.text === text);
 const overview = async shown => {
     Main.overview[shown ? 'show' : 'hide']();
     await sleep(1000);
@@ -52,40 +55,42 @@ const clickIn = (w, x, y) => {
 };
 const SELECT = [-45, 24], CANCEL = [45, 24], SWATCH = [34, 73];   // (the first palette color: #99c1f1)
 const choose = text => {
-    showMenu(inst()._menu);
+    showMenu(barMenu());
     item(text).activate(Clutter.get_current_event());
-    closeMenu(inst()._menu);
+    closeMenu(barMenu());
 };
 
 export const run = harness(async () => {
     await pressKey(Clutter.KEY_Shift_L);   // (makes the virtual keyboard: a client misses a key pressed as the keyboard appears)
     await test('menu: a divider, Panel color, Font/system icons color and Reset colors end it', async () => {
-        const E = await fresh();
-        const items = E._menu._getMenuItems().slice(-5);
+        await fresh();
+        const items = barMenu()._getMenuItems().slice(-5);
         ok(items[0] instanceof PopupMenu.PopupSwitchMenuItem, 'the old last item is a switch');
         ok(items[1] instanceof PopupMenu.PopupSeparatorMenuItem, 'a divider');
         eq(items.slice(2).map(i => i.label.text), ['Panel color', 'Font/system icons color', 'Reset colors']);
     });
     for (const pos of POSITIONS) {
         await test(`${pos}: the panel color applies live, with its transparency, and '' is the theme's again`, async () => {
-            const E = await fresh({position: pos}), theme = bg(E._bar), text = flat(parts());
+            await fresh({position: pos});
+            const theme = bg(barActor()), text = flat(parts());
             for (const [set, want] of [[RED, RED_HEX], [BLUE, BLUE_HEX], ['rgba(26,95,180,0.6)', '#1a5fb499'], ['', theme]]) {
                 setPref('panel-color', set);
                 await sleep(400);
-                eq(bg(E._bar), want, set);
+                eq(bg(barActor()), want, set);
                 eq(flat(parts()), text, `${set}: the text is the theme's`);
             }
         });
         await test(`${pos}: the font/system icons color reaches every single-color part, live, and '' is the theme's again`, async () => {
-            const icon = addIndicator('fakeColor'), E = await fresh({position: pos, 'overflow-tray': false});
+            const icon = addIndicator('fakeColor');
+            await fresh({position: pos, 'overflow-tray': false});
             setPref('overflow-tray', true);   // (the tray's arrow needs an indicator)
             notify();
             await sleep(400);
-            const theme = parts(), back = bg(E._bar);
+            const theme = parts(), back = bg(barActor());
             setPref('text-color', RED);
             await sleep(400);
             eq(flat(parts()), [RED_HEX], JSON.stringify(parts()));
-            ok(E._tray._content.contains(icon), 'the indicator is in the tray');
+            ok(overflowTray()._content.contains(icon), 'the indicator is in the tray');
             ok(fg(icon) !== RED_HEX, 'the tray popup keeps its own color');
             setPref('overflow-tray', false);
             await sleep(400);
@@ -94,7 +99,7 @@ export const run = harness(async () => {
             setPref('text-color', '');
             await sleep(400);
             eq(parts(), theme, 'the theme again');
-            eq(bg(E._bar), back, 'the panel color never changed');
+            eq(bg(barActor()), back, 'the panel color never changed');
         });
     }
     for (const pos of ['left', 'bottom']) {
@@ -126,7 +131,8 @@ export const run = harness(async () => {
             defer(() => o.disconnect(id));
         };
         on(dot(), 'child-added', () => (swap = true, swaps++));   // (before the extension's handler)
-        const E = await fresh({position: 'left'}), bar = E._bar;
+        await fresh({position: 'left'});
+        const bar = barActor();
         on(dot(), 'child-added', () => void (swap = false));   // (after it)
         for (const p of ['style', 'style-class'])
             bar.connect(`notify::${p}`, () => swap && writes.push(`${p}: ${bar.style} / ${bar.style_class}`));
@@ -143,21 +149,22 @@ export const run = harness(async () => {
         eq(writes, [], 'style writes during a swap');
     });
     await test('a value that is no color is the theme; the bar keeps its font size', async () => {
-        const E = await fresh({position: 'left'}), theme = [bg(E._bar), ...flat(parts())], size = E._bar.get_theme_node().get_font().get_size();
+        await fresh({position: 'left'});
+        const theme = [bg(barActor()), ...flat(parts())], size = barActor().get_theme_node().get_font().get_size();
         for (const bad of ['nonsense', '#12', 'red; font-size: 90px', '}']) {
             setPref('panel-color', bad);
             setPref('text-color', bad);
             await sleep(300);
-            eq([bg(E._bar), ...flat(parts())], theme, bad);
-            eq(E._bar.get_theme_node().get_font().get_size(), size, `${bad}: font size`);
+            eq([bg(barActor()), ...flat(parts())], theme, bad);
+            eq(barActor().get_theme_node().get_font().get_size(), size, `${bad}: font size`);
         }
     });
     await test('the colors stay through thickness, position, monitor and style changes', async () => {
-        const E = await fresh({position: 'left', 'panel-color': BLUE, 'text-color': RED});
+        await fresh({position: 'left', 'panel-color': BLUE, 'text-color': RED});
         for (const [k, v] of [['thickness', 80], ['position', 'bottom'], ['thickness', 48], ['position', 'right'], ['auto-hide', true], ['auto-hide', false]]) {
             setPref(k, v);
             await sleep(500);
-            eq(bg(E._bar), BLUE_HEX, `${k} ${v}: panel`);
+            eq(bg(barActor()), BLUE_HEX, `${k} ${v}: panel`);
             eq(flat({...parts(), arrow: []}), [RED_HEX], `${k} ${v}: text ${JSON.stringify(parts())}`);
         }
     });
@@ -215,27 +222,27 @@ export const run = harness(async () => {
         eq(privacy.map(fg), theme, 'their colors');
     });
     await test('in the overview the bar has the theme look, and the chosen colors outside it', async () => {
-        const E = await fresh({position: 'left'});
+        await fresh({position: 'left'});
         notify();
         await overview(true);
-        const theme = [bg(E._bar), parts()];
+        const theme = [bg(barActor()), parts()];
         await overview(false);
         setPref('panel-color', BLUE);
         setPref('text-color', RED);
         await sleep(400);
         for (let i = 0; i < 2; i++) {
             await overview(true);
-            eq([bg(E._bar), parts()], theme, 'in the overview');
+            eq([bg(barActor()), parts()], theme, 'in the overview');
             await overview(false);
-            eq(bg(E._bar), BLUE_HEX, 'panel, outside');
+            eq(bg(barActor()), BLUE_HEX, 'panel, outside');
             eq(flat({...parts(), arrow: []}), [RED_HEX], `text, outside ${JSON.stringify(parts())}`);
         }
         await overview(true);
         await fresh({position: 'left', 'panel-color': BLUE, 'text-color': RED});   // enabled while the overview shows
         ok(Main.overview.visible, 'still in the overview');
-        eq(bg(inst()._bar), theme[0], 'enabled in the overview');
+        eq(bg(barActor()), theme[0], 'enabled in the overview');
         await overview(false);
-        eq(bg(inst()._bar), BLUE_HEX, 'panel, outside');
+        eq(bg(barActor()), BLUE_HEX, 'panel, outside');
     });
     for (const pos of ['left', 'bottom']) {
         await test(`${pos}: disable leaves the stock panel without a trace of the colors`, async () => {
@@ -254,28 +261,30 @@ export const run = harness(async () => {
         });
     }
     await test('with a color chosen, the rest still follows GNOME Settings live', async () => {
-        const E = await fresh({position: 'left', 'panel-color': BLUE}), before = fg(label());
+        await fresh({position: 'left', 'panel-color': BLUE});
+        const before = fg(label());
         const iface = interfaceSettings('color-scheme');
         iface.set_string('color-scheme', 'prefer-light');
         await sleep(1500);
         const light = fg(label());
-        eq(bg(E._bar), BLUE_HEX, 'the chosen color');
+        eq(bg(barActor()), BLUE_HEX, 'the chosen color');
         setPref('panel-color', '');
         await sleep(400);
-        const theme = bg(E._bar);
+        const theme = bg(barActor());
         await disable();
         await sleep(400);
         eq([light, theme], [fg(label()), bg(Main.panel)], `the rest (before: ${before})`);
     });
     await test('Reset colors puts both back to the theme', async () => {
-        const E = await fresh({position: 'left'}), theme = [bg(E._bar), ...flat(parts())];
+        await fresh({position: 'left'});
+        const theme = [bg(barActor()), ...flat(parts())];
         setPref('panel-color', BLUE);
         setPref('text-color', RED);
         await sleep(300);
         choose('Reset colors');
         await sleep(400);
         eq([prefs().get_string('panel-color'), prefs().get_string('text-color')], ['', '']);
-        eq([bg(E._bar), ...flat(parts())], theme, 'the theme');
+        eq([bg(barActor()), ...flat(parts())], theme, 'the theme');
     });
     for (const [title, key, other] of [['Panel color', 'panel-color', 'text-color'], ['Font/system icons color', 'text-color', 'panel-color']]) {
         await test(`${title}: the picker opens with the current color; Select stores the choice, Cancel and Escape change nothing`, async () => {
@@ -300,7 +309,8 @@ export const run = harness(async () => {
             await parkPointer();
         });
         await test(`${title}: with no color chosen, the picker starts from the theme's`, async () => {
-            const E = await fresh({position: 'left'}), theme = key === 'panel-color' ? bg(E._bar) : fg(label());
+            await fresh({position: 'left'});
+            const theme = key === 'panel-color' ? bg(barActor()) : fg(label());
             choose(title);
             const w = await picker(title);
             ok(w, 'the picker opened');
@@ -313,9 +323,9 @@ export const run = harness(async () => {
     }
     // (a loaded GPU driver shows in the process's memory map; that the pattern finds one here is shown by the second test)
     await test('the picker starts no GPU driver (loading them took most of the time until it showed)', async () => {
-        const E = await fresh({position: 'left'});
+        await fresh({position: 'left'});
         choose('Panel color');
-        const id = E._picker.get_identifier();
+        const id = colorPicker().get_identifier();
         ok(await picker('Panel color'), 'it opened');
         const maps = new TextDecoder().decode(GLib.file_get_contents(`/proc/${id}/maps`)[1]);
         ok(maps.includes('libgtk-4'), 'the picker\'s own process');
@@ -324,11 +334,12 @@ export const run = harness(async () => {
         ok(await gone(), 'closed');
     });
     await test('a GSK_RENDERER the user set is kept, and the picker still returns the color', async () => {
-        const E = await fresh({position: 'left'}), was = GLib.getenv('GSK_RENDERER');
+        await fresh({position: 'left'});
+        const was = GLib.getenv('GSK_RENDERER');
         defer(() => was === null ? GLib.unsetenv('GSK_RENDERER') : GLib.setenv('GSK_RENDERER', was, true));
         GLib.setenv('GSK_RENDERER', 'ngl', true);
         choose('Panel color');
-        const id = E._picker.get_identifier();
+        const id = colorPicker().get_identifier();
         const w = await picker('Panel color');
         ok(w, 'it opened');
         const maps = new TextDecoder().decode(GLib.file_get_contents(`/proc/${id}/maps`)[1]);

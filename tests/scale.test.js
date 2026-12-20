@@ -7,8 +7,11 @@ import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {harness, closeMenu, showMenu, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS, uiScale,
-    settings, inst, rclick, same, barBackground, centre, disable, enable, pickAt, W, H, skip, hasIconTheme} from './lib.js';
+import {
+    harness, closeMenu, showMenu, test, ok, eq, near, fresh, sleep, screenshot, addFake, defer, setFavorites, rect, POSITIONS,
+    uiScale, settings, rclick, same, barBackground, centre, disable, enable, pickAt, W, H, skip, hasIconTheme, barActor,
+    ourDash, barMenu, overflowTray, clockBubble, setLiveThickness
+} from './lib.js';
 
 const qs = () => Main.panel.statusArea.quickSettings;
 const icons = () => qs()._indicators.get_children().flatMap(c => c.visible ? [c, ...c.get_children()] : [])
@@ -41,8 +44,8 @@ export const run = harness(async () => {
     await test('scale: quick-settings icons are centred across a vertical bar and keep a gap before the bar end', async () => {
         for (const pos of POSITIONS)
             for (const t of [32, 43, 64, 96]) {
-                const E = await fresh({position: pos, thickness: t});
-                const [bx, by, bw, bh] = rect(E._bar), vertical = pos === 'left' || pos === 'right';
+                await fresh({position: pos, thickness: t});
+                const [bx, by, bw, bh] = rect(barActor()), vertical = pos === 'left' || pos === 'right';
                 for (const i of icons()) {
                     // Laid out centred; a charging Yaru battery glyph is then deliberately shifted (see _alignBattery).
                     const [x, y, w, h] = rect(i);
@@ -56,36 +59,36 @@ export const run = harness(async () => {
     });
     await test('scale: the overflow tray arrow follows the bar font in a vertical bar', async () => {
         for (const t of [32, 64, 96]) {
-            const E = await fresh({position: 'left', thickness: t, 'overflow-tray': true});
+            await fresh({position: 'left', thickness: t, 'overflow-tray': true});
             addFake();
             await sleep(500);
-            const icon = E._tray._icon, box = icon.get_theme_node().get_content_box(icon.get_allocation_box());
+            const icon = overflowTray()._icon, box = icon.get_theme_node().get_content_box(icon.get_allocation_box());
             near(iconSize(icon), t / 2.2 * 1.091, 1, `tray arrow icon-size at ${t}`);
             near((box.x2 - box.x1) / uiScale(), t / 2.2 * 1.091, 1.5, `tray arrow drawn size at ${t} (no padding squeezing it)`);
         }
     });
     await test('scale: popups are not children of the bar, so they do not inherit its font size', async () => {
-        const E = await fresh({position: 'bottom', thickness: 96});
-        for (const a of [qs().menu.actor, Main.panel.statusArea.dateMenu.menu.actor, E._menu.actor, E._tray._popup, E._bubble._popup])
-            ok(!E._bar.contains(a), 'popup outside the bar');
-        near(E._bubble._label.get_theme_node().get_length('font-size') / uiScale(), 28 * 96 / 72, 1, 'bubble font');
+        await fresh({position: 'bottom', thickness: 96});
+        for (const a of [qs().menu.actor, Main.panel.statusArea.dateMenu.menu.actor, barMenu().actor, overflowTray()._popup, clockBubble()._popup])
+            ok(!barActor().contains(a), 'popup outside the bar');
+        near(clockBubble()._label.get_theme_node().get_length('font-size') / uiScale(), 28 * 96 / 72, 1, 'bubble font');
     });
     await test('scale: popups keep their own font and size whatever the bar thickness (96 against 48)', async () => {
         const sizes = async t => {
-            const E = await fresh({position: 'left', thickness: t, 'overflow-tray': true});
+            await fresh({position: 'left', thickness: t, 'overflow-tray': true});
             const fake = addFake();
             await sleep(500);
-            const out = {bubble: E._bubble._label.get_theme_node().get_length('font-size') / uiScale()};
-            E._tray._toggle();
+            const out = {bubble: clockBubble()._label.get_theme_node().get_length('font-size') / uiScale()};
+            overflowTray()._toggle();
             await sleep(500);
-            const icon = E._tray._content.get_first_child()?.get_first_child();
+            const icon = overflowTray()._content.get_first_child()?.get_first_child();
             ok(icon, 'the fake indicator is in the tray popup');
             out.trayIcon = icon.get_theme_node().get_length('icon-size') / uiScale();
-            out.tray = E._tray._popup.get_transformed_size().map(Math.round);
-            E._tray._toggle();
+            out.tray = overflowTray()._popup.get_transformed_size().map(Math.round);
+            overflowTray()._toggle();
             fake.destroy();
             for (const [name, menu] of [['qs', Main.panel.statusArea.quickSettings.menu], ['date', Main.panel.statusArea.dateMenu.menu],
-                ['ctx', E._menu]]) {
+                ['ctx', barMenu()]]) {
                 showMenu(menu);
                 await sleep(500);
                 out[name] = menu.actor.get_transformed_size().map(Math.round);
@@ -100,9 +103,9 @@ export const run = harness(async () => {
     });
     await test('scale: the vertical clock is not clipped and re-measures when the thickness changes (setting, slider drag)', async () => {
         const clock = () => Main.panel.statusArea.dateMenu, fits = msg => {
-            const c = clock(), want = c.get_first_child().get_preferred_height(inst()._bar.width - 2 * c._minHPadding)[1];
+            const c = clock(), want = c.get_first_child().get_preferred_height(barActor().width - 2 * c._minHPadding)[1];
             near(c.height, want, 1, `clock height ${msg}`);
-            ok(c.get_transformed_size()[0] <= inst()._bar.width + 0.5, `clock fits the width ${msg}`);
+            ok(c.get_transformed_size()[0] <= barActor().width + 0.5, `clock fits the width ${msg}`);
             const text = c._clockDisplay.clutter_text, [, nat] = text.get_preferred_height(text.width);
             ok(text.height >= nat - 1, `clock text ${text.height} not clipped (${nat}) ${msg}`);
         };
@@ -116,25 +119,23 @@ export const run = harness(async () => {
             await sleep(400);
             fits(`after the setting changed to ${t}`);
         }
-        const E = inst();
         for (const t of [32, 96]) {   // a slider drag applies the thickness live
-            E._liveThickness = t;
-            E._apply();
+            setLiveThickness(t);
             await sleep(400);
             fits(`during a drag at ${t}`);
         }
-        E._liveThickness = null;
-        E._apply();
+        setLiveThickness(null);
     });
     await test('scale: Activities, the clock and the quick-settings button are inside the bar, whole and centred, at 32 and 96 in every position', async () => {
         for (const pos of POSITIONS)
             for (const t of [32, 96]) {
-                const E = await fresh({position: pos, thickness: t}), vertical = pos === 'left' || pos === 'right';
+                await fresh({position: pos, thickness: t});
+                const vertical = pos === 'left' || pos === 'right';
                 // Under a loaded parallel run the relayout can lag fresh()'s fixed wait: wait for the quick-settings
                 // button to take the new thickness (up to 3 s) before measuring.
-                for (let i = 0; i < 30 && Math.abs(rect(qs().container)[vertical ? 2 : 3] - rect(E._bar)[vertical ? 2 : 3]) > 1; i++)
+                for (let i = 0; i < 30 && Math.abs(rect(qs().container)[vertical ? 2 : 3] - rect(barActor())[vertical ? 2 : 3]) > 1; i++)
                     await sleep(100);
-                const [bx, by, bw, bh] = rect(E._bar);
+                const [bx, by, bw, bh] = rect(barActor());
                 for (const [name, a] of [['Activities', Main.panel.statusArea.activities.container], ['clock', Main.panel.statusArea.dateMenu.container],
                     ['quick settings', qs().container]]) {
                     const [x, y, w, h] = rect(a), [nw, nh] = [a.get_preferred_width(-1)[0], a.get_preferred_height(-1)[0]];   // minimum: the padding may shrink
@@ -157,15 +158,15 @@ export const run = harness(async () => {
         defer(() => fake.destroy());
         for (const pos of POSITIONS)
             for (const t of [32, 43, 96]) {
-                const E = await fresh({position: pos, thickness: t});
+                await fresh({position: pos, thickness: t});
                 await sleep(400);
                 ok(Gio.File.new_for_path(await screenshot(`scale-${pos}-${t}`)).query_exists(null));
                 if (pos === 'left') {
                     await rclick(...barBackground());
                     await sleep(500);
-                    ok(E._menu.isOpen, 'menu open');
+                    ok(barMenu().isOpen, 'menu open');
                     ok(Gio.File.new_for_path(await screenshot(`scale-${pos}-${t}-menu`)).query_exists(null));
-                    closeMenu(E._menu);
+                    closeMenu(barMenu());
                 }
             }
     });
@@ -173,20 +174,21 @@ export const run = harness(async () => {
         setFavorites(30);
         defer(() => setFavorites());
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos, thickness: 128});
+            await fresh({position: pos, thickness: 128});
             await sleep(800);
             // (get_length('font-size') resolves an em against the node's own font, so read the font itself.)
             const font = n => n.get_theme_node().get_font().get_size() / Pango.SCALE / uiScale();
-            near(font(Main.panel.statusArea.dateMenu._clockDisplay) / font(E._bar), 0.7, 0.02, `clock font ${pos}`);
+            near(font(Main.panel.statusArea.dateMenu._clockDisplay) / font(barActor()), 0.7, 0.02, `clock font ${pos}`);
             if (pos === 'top' || pos === 'bottom')   // (a vertical bar has far less length for 30 icons)
                 // 16: the test shell shows the real machine's indicators too (e.g. a VPN icon), which take room from the dash.
-                ok(E._dash.iconSize >= 16, `${pos}: 30 favourites at 128 px get ${E._dash.iconSize} px icons`);
+                ok(ourDash().iconSize >= 16, `${pos}: 30 favourites at 128 px get ${ourDash().iconSize} px icons`);
         }
     });
     await test('scale: Activities and Show Apps are 18 px apart in every position', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos, thickness: 48}), vertical = pos === 'left' || pos === 'right';
-            const [a, b] = [Main.panel.statusArea.activities, E._dash._showAppsIcon].map(x => {
+            await fresh({position: pos, thickness: 48});
+            const vertical = pos === 'left' || pos === 'right';
+            const [a, b] = [Main.panel.statusArea.activities, ourDash()._showAppsIcon].map(x => {
                 const [px, py, w, h] = rect(x);
                 return vertical ? [py, py + h] : [px, px + w];
             });
@@ -198,7 +200,8 @@ export const run = harness(async () => {
         for (const pos of POSITIONS) {
             const gaps = [];
             for (const t of [32, 48, 96]) {
-                const E = await fresh({position: pos, thickness: t}), vertical = pos === 'left' || pos === 'right';
+                await fresh({position: pos, thickness: t});
+                const vertical = pos === 'left' || pos === 'right';
                 const span = a => { const [x, y, w, h] = rect(a); return vertical ? [y, y + h] : [x, x + w]; };
                 near(span(Main.panel._rightBox)[0], span(Main.panel.statusArea.dateMenu)[1] + (vertical ? 10 * uiScale() : 0), 1,
                     `${pos} ${t}: the clock's button ends where the system icons begin (plus its fixed margin)`);
@@ -246,14 +249,14 @@ export const run = harness(async () => {
         eq(icon.translation_x, 0, 'disable leaves the stock indicator unshifted');
     });
     await test('scale: an indicator with two icons (e.g. Wi-Fi + VPN) stacks them in a vertical bar, also when it arrives late', async () => {
-        const E = await fresh({position: 'left', thickness: 32});
+        await fresh({position: 'left', thickness: 32});
         const ind = new St.BoxLayout({style_class: 'panel-status-indicators-box'});
         for (let i = 0; i < 2; i++)
             ind.add_child(new St.Icon({icon_name: 'network-vpn-symbolic', style_class: 'system-status-icon'}));
         qs()._indicators.insert_child_at_index(ind, 0);
         defer(() => ind.destroy());
         await sleep(300);
-        const [bx, , bw] = rect(E._bar), [x, , w] = rect(ind);
+        const [bx, , bw] = rect(barActor()), [x, , w] = rect(ind);
         eq(ind.orientation, Clutter.Orientation.VERTICAL, 'stacked');
         ok(x >= bx - 0.5 && x + w <= bx + bw + 0.5, `fits across a 32 px bar: ${w} px wide`);
         settings().set_string('position', 'bottom');
@@ -269,13 +272,14 @@ export const run = harness(async () => {
         // notify::scale-factor comes before St restyles: a clock measured then keeps the old font's height.
         const ctx = St.ThemeContext.get_for_stage(global.stage), clock = Main.panel.statusArea.dateMenu;
         defer(async () => (ctx.scale_factor = 1, await sleep(500)));
-        const E = await fresh({position: 'left'}), seen = [], bad = [];
+        await fresh({position: 'left'});
+        const seen = [], bad = [];
         for (const s of [2, 3, 1]) {
             ctx.scale_factor = s;
             await sleep(800);
             const need = clock.get_first_child().get_preferred_height(clock.width - 2 * clock._minHPadding)[1];
             seen.push(`@${s}: needs ${Math.round(need)}, has ${Math.round(clock.height)}`);
-            near(rect(E._bar)[2], 48 * s, 0.5, `bar thickness @${s}`);
+            near(rect(barActor())[2], 48 * s, 0.5, `bar thickness @${s}`);
             if (clock.height + 0.5 < need || clock.height > need + 0.5)
                 bad.push(`@${s}: clock ${Math.round(clock.height)} px for ${Math.round(need)} px of text`);
         }
@@ -289,7 +293,7 @@ export const run = harness(async () => {
         const clock = Main.panel.statusArea.dateMenu, disp = clock._clockDisplay, ct = disp.clutter_text, bad = [], seen = [];
         // Quick settings, the clock and Activities inside the on-screen bar and under the pointer.
         const check = tag => {
-            const [bx, by, bw, bh] = rect(inst()._bar);
+            const [bx, by, bw, bh] = rect(barActor());
             for (const [n, a] of [['quick settings', qs()], ['clock', clock], ['Activities', Main.panel.statusArea.activities]]) {
                 const [x, y, w, h] = rect(a), [cx, cy] = centre(a), hit = pickAt(cx, cy);
                 if (!(w > 0 && x >= Math.max(bx, 0) - 0.5 && y >= Math.max(by, 0) - 0.5 &&
@@ -325,7 +329,7 @@ export const run = harness(async () => {
                         bad.push(`${pos}/${t}: clock clipped (${Math.round(clock.height)} < ${Math.round(need)})`);
                     // ... and no wider than the bar (with seconds the time alone is wider: it breaks inside the word).
                     const textW = ct.get_layout().get_pixel_extents()[1].width;
-                    if ((pos === 'left' || pos === 'right') && textW > rect(inst()._bar)[2] + 0.5)
+                    if ((pos === 'left' || pos === 'right') && textW > rect(barActor())[2] + 0.5)
                         bad.push(`${pos}/${t}: '${disp.text}' is ${textW} px wide in the bar`);
                 });
             }
@@ -343,7 +347,7 @@ export const run = harness(async () => {
                 seen.push(`${pos}/${n}: clock ${rect(clock).map(Math.round)} qs ${rect(qs()).map(Math.round)}`);
                 check(`${pos}/${n}`);
                 // A vertical clock's text, wrapped inside words too long for the bar, is never wider than the bar.
-                const textW = ct.get_layout().get_pixel_extents()[1].width, barW = rect(inst()._bar)[2];
+                const textW = ct.get_layout().get_pixel_extents()[1].width, barW = rect(barActor())[2];
                 if ((pos === 'left' || pos === 'right') && textW > barW + 0.5)
                     bad.push(`${pos}/${n}: clock text ${textW} px wide in a ${Math.round(barW)} px bar`);
             }
