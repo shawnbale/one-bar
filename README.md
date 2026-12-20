@@ -90,6 +90,8 @@ either the latest Ubuntu LTS or latest Debian (stable).
 - [docs/INTERNALS.md](docs/INTERNALS.md): what the extension touches, for auditors and reviewers.
 - [SPEC.md](SPEC.md): the requirements and design decisions.
 
-## License
+## License and warranty
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+one-bar is free software under the GPL-3.0-or-later. It is provided "as is", without warranty of any kind, to the extent
+permitted by law. You use it at your own risk: the authors are not liable for any damage or data loss that comes from
+using it. See sections 15 and 16 of the [LICENSE](LICENSE) for the full terms.
