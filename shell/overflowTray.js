@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The overflow tray: moves third-party indicators out of the panel's right box into a popup behind an arrow button;
-// Shell-owned indicators (BUILT_INS) always stay in the bar. `new OverflowTray().build(side)` makes it; destroy() puts
-// everything back, also after a build() that threw halfway. Private internals touched: docs/INTERNALS.md.
+// Shell-owned indicators (BUILT_INS) always stay in the bar. destroy() puts everything back. Private internals touched:
+// docs/INTERNALS.md.
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -10,6 +10,7 @@ import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {makePopup, reparent} from './actors.js';
+import {UndoStack} from './undoStack.js';
 
 // Symbolic arrow per bar side, indexed by St.Side (TOP, RIGHT, BOTTOM, LEFT).
 const ARROW_ICONS = ['pan-down-symbolic', 'pan-start-symbolic', 'pan-up-symbolic', 'pan-end-symbolic'];
@@ -18,24 +19,38 @@ const BUILT_INS = ['activities', 'quickSettings', 'dateMenu', 'a11y', 'keyboard'
     'dwellClick', 'screenRecording', 'screenSharing'];
 
 export class OverflowTray {
-    build(side) {
-        this._content = new St.BoxLayout();
-        this._popup = makePopup(side, this._content);
-        this._icon = new St.Icon({icon_name: ARROW_ICONS[side], style_class: 'system-status-icon'});
-        this._button = new St.Button({style_class: 'panel-button', child: this._icon,
-            can_focus: true, track_hover: true});
-        this._button.connect('clicked', () => this._toggle());
-        // Before quick settings, unless another extension moved it out of the right box (then first: a null sibling).
-        const qs = Main.panel.statusArea.quickSettings.container;
-        Main.panel._rightBox.insert_child_below(this._button, qs.get_parent() === Main.panel._rightBox ? qs : null);
-
-        this._content.connectObject('child-added', () => this._syncVisibility(),
-            'child-removed', () => this._syncVisibility(), this);
-        Main.panel._rightBox.connectObject('child-added', () => this._queueSweep(), this);
-        Main.overview.connectObject('showing', () => this._popup.close(BoxPointer.PopupAnimation.NONE), this);
-        this.setSide(side);
-        this._sweep();
-        return this;
+    // `side` is the bar's St.Side.
+    constructor(side) {
+        this._sweepSource = null;
+        this._undo = new UndoStack(this);
+        this._undo.attempt(() => {
+            const rightBox = Main.panel._rightBox;
+            this._content = new St.BoxLayout();
+            this._icon = new St.Icon({icon_name: ARROW_ICONS[side], style_class: 'system-status-icon'});
+            this._button = new St.Button({style_class: 'panel-button', child: this._icon,
+                can_focus: true, track_hover: true});
+            this._undo.add(() => this._button.destroy());
+            this._button.connect('clicked', () => this._toggle());
+            // Before quick settings, unless another extension moved it out of the right box (then first: a null
+            // sibling).
+            const quickSettings = Main.panel.statusArea.quickSettings.container;
+            const before = quickSettings.get_parent() === rightBox ? quickSettings : null;
+            rightBox.insert_child_below(this._button, before);
+            this._popup = makePopup(side, this._content);
+            this._undo.add(() => this._popup.destroy());
+            // The indicators go back in their order: index 0, last one first.
+            this._undo.add(() => {
+                for (const child of this._content.get_children().reverse())
+                    reparent(child, rightBox, 0);
+            });
+            this._undo.add(() => this._stopSweep());
+            this._content.connectObject('child-added', () => this._syncVisibility(),
+                'child-removed', () => this._syncVisibility(), this);
+            this._undo.on(Main.overview, 'showing', () => this._popup.close(BoxPointer.PopupAnimation.NONE));
+            this._undo.on(rightBox, 'child-added', () => this._queueSweep());
+            this.setSide(side);
+            this._sweep();
+        });
     }
 
     get isOpen() {
@@ -53,16 +68,7 @@ export class OverflowTray {
     }
 
     destroy() {
-        Main.panel._rightBox.disconnectObject(this);
-        Main.overview.disconnectObject(this);
-        if (this._sweepSource)
-            GLib.Source.remove(this._sweepSource);
-        this._sweepSource = null;
-        // Index 0 in reverse keeps the original order.
-        for (const c of this._content?.get_children().reverse() ?? [])
-            reparent(c, Main.panel._rightBox, 0);
-        this._popup?.destroy();
-        this._button?.destroy();
+        this._undo.run();
     }
 
     _toggle() {
@@ -79,6 +85,12 @@ export class OverflowTray {
         this._button.visible = !empty;
         if (empty)
             this._popup.close(BoxPointer.PopupAnimation.NONE);
+    }
+
+    _stopSweep() {
+        if (this._sweepSource)
+            GLib.Source.remove(this._sweepSource);
+        this._sweepSource = null;
     }
 
     // Deferred: child-added fires mid-insertion, so don't reparent from inside it.

@@ -10,7 +10,6 @@ import {UndoStack} from './undoStack.js';
 export class StatusAreaTweaks {
     // `boxes` are the panel's three boxes, `placement` the bar's Placement (read live).
     constructor({boxes, placement}) {
-        this._placement = placement;
         this._undo = new UndoStack(this);
         this._undo.attempt(() => {
             boxes.forEach(box => this._undo.on(box, 'child-added', () => {
@@ -32,7 +31,8 @@ export class StatusAreaTweaks {
         const areas = Main.panel.statusArea, {CENTER, FILL} = Clutter.ActorAlign;
         const [from, to] = vertical ? [FILL, CENTER] : [CENTER, FILL];
         for (const area of Object.values(areas)) {
-            const content = area !== areas.dateMenu && area !== areas.activities && area?.get_first_child?.();
+            const skipped = area === areas.dateMenu || area === areas.activities || !(area instanceof Clutter.Actor);
+            const content = skipped ? null : area.get_first_child();
             if (!content)
                 continue;
             // (Only what we centred goes back: an own CENTER, START or END stays.)

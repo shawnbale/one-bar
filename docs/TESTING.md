@@ -36,9 +36,14 @@ Shell's version.
 - `package.test.js` checks what extensions.gnome.org checks in an upload: the metadata, the licence, the contents of
   the zip that `pack.sh` makes, and what `disable()` leaves behind.
 - `tests/run.sh screenshots` also writes screenshots of every layout.
-- `lib.js` is the harness: settings presets, fake indicators, state snapshots and leak tracking. It also holds the helpers
-  that reach the running extension's parts (`bar()`, `barActor()`, `ourDash()`, `barMenu()`, `overflowTray()`, ...): a
-  test never reads a private field of the extension directly, so a part that moves is changed in one place.
+- The other files group by topic, and the first comment lines of each say what it covers: `lifecycle` (enable and
+  disable, rollback after a throw), `autohide`, `resize`, `colors`, `look`, `scale`, `slider`, `keyboard`,
+  `notifications`, `dot`, `flows`, `integration`, `internals` (the Shell APIs the extension relies on), `regressions`
+  and `unit` (the settings schema and the two optional widgets on their own).
+- `lib.js` is the harness: settings presets, fake indicators, state snapshots and leak tracking. It also holds the
+  helpers that reach the running extension's parts (`bar()`, `barActor()`, `ourDash()`, `barMenu()`, `overflowTray()`,
+  ...): it is the only place that knows how the Bar holds its parts, so a part that moves is changed there. The unit
+  tests of the two widgets read the fields of the widget they build themselves.
 
 Tests that need something the machine lacks print `SKIP` with the reason. Without the Yaru icon theme (Fedora) the
 Yaru battery-glyph test is skipped, and without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of

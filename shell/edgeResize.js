@@ -66,7 +66,8 @@ export class EdgeResize {
     // Stage-wide capture (runs before any actor sees the event): drag-resize via the inner-edge strip (left button),
     // resize cursor on hover, and right-click on bare bar background toggling the menu.
     _onStageEvent(_stage, event) {
-        const type = event.type(), monitor = this._placement.monitor;
+        const type = event.type();
+        const monitor = this._placement.monitor;
         if (!monitor || ![MOTION, BUTTON_PRESS, BUTTON_RELEASE].includes(type))
             return Clutter.EVENT_PROPAGATE;
         const [x, y] = event.get_coords();
@@ -90,13 +91,15 @@ export class EdgeResize {
         const type = event.type();
         if (type === MOTION && event.get_state() & Clutter.ModifierType.BUTTON1_MASK)
             this._thickness.setLive(Math.clamp(Math.round(fromEdge / uiScale()), MIN_PX, MAX_PX));   // stored later
-        else if (type === MOTION || type === BUTTON_RELEASE && event.get_button() === 1)
+        else if (type === MOTION || (type === BUTTON_RELEASE && event.get_button() === 1))
             this.endDrag();   // the release, or a motion without the button (a lost release)
         return Clutter.EVENT_STOP;
     }
 
     _onBarEvent(event, target, fromEdge) {
-        const type = event.type(), bar = this._bar, thicknessPx = this._placement.thicknessPx;
+        const type = event.type();
+        const bar = this._bar;
+        const thicknessPx = this._placement.thicknessPx;
         // The strip spans the whole inner edge, over icons too: the resize cursor tells the user they are in it.
         const onResizeEdge = target && bar.contains(target) && fromEdge > thicknessPx - GRAB_PX * uiScale();
         if (type === MOTION) {

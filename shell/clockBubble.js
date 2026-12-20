@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The clock bubble: shows the clock enlarged after the pointer rests on it. `new ClockBubble().build(side)` makes it;
-// destroy() puts everything back, also after a build() that threw halfway. Private internals touched:
+// The clock bubble: shows the clock enlarged after the pointer rests on it. Private internals touched:
 // docs/INTERNALS.md.
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -10,20 +9,28 @@ import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {makePopup} from './actors.js';
+import {UndoStack} from './undoStack.js';
 
 const HOVER_DELAY_MS = 1500;   // the pointer must rest on the clock this long before the bubble shows
 
 export class ClockBubble {
-    build(side) {
-        this._dateMenu = Main.panel.statusArea.dateMenu;
-        this._label = new St.Label({style_class: 'one-bar-clock-bubble'});
-        // Mirror the panel clock's text for the bubble's whole life.
-        this._binding = this._dateMenu._clockDisplay.bind_property('text', this._label, 'text',
-            GObject.BindingFlags.SYNC_CREATE);
-        this._popup = makePopup(side, this._label);
-        this._dateMenu.connectObject('notify::hover', () => this._restartHoverTimer(), this);
-        this._dateMenu.menu.connectObject('open-state-changed', () => this._restartHoverTimer(), this);
-        return this;
+    // `side` is the bar's St.Side.
+    constructor(side) {
+        this._showTimer = null;
+        this._undo = new UndoStack(this);
+        this._undo.attempt(() => {
+            this._dateMenu = Main.panel.statusArea.dateMenu;
+            this._label = new St.Label({style_class: 'one-bar-clock-bubble'});
+            this._popup = makePopup(side, this._label);
+            this._undo.add(() => this._popup.destroy());
+            // Mirror the panel clock's text for the bubble's whole life.
+            this._binding = this._dateMenu._clockDisplay.bind_property('text', this._label, 'text',
+                GObject.BindingFlags.SYNC_CREATE);
+            this._undo.add(() => this._binding.unbind());
+            this._undo.add(() => this._cancelTimer());
+            this._undo.on(this._dateMenu, 'notify::hover', () => this._restartHoverTimer());
+            this._undo.on(this._dateMenu.menu, 'open-state-changed', () => this._restartHoverTimer());
+        });
     }
 
     setSide(side) {
@@ -32,11 +39,7 @@ export class ClockBubble {
     }
 
     destroy() {
-        this._dateMenu?.disconnectObject(this);
-        this._dateMenu?.menu.disconnectObject(this);
-        this._cancelTimer();
-        this._binding?.unbind();
-        this._popup?.destroy();
+        this._undo.run();
     }
 
     _cancelTimer() {

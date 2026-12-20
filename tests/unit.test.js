@@ -54,7 +54,7 @@ export const run = harness(async () => {
     await test('OverflowTray: sweeps third-party, keeps built-ins, arrow before quick settings, clean destroy', async () => {
         const a = addFake(), kids0 = rbox().get_n_children(), ui0 = uiKids();
         const handlers0 = liveHandlers(rbox(), Main.overview);
-        const tray = new OverflowTray().build(St.Side.BOTTOM);
+        const tray = new OverflowTray(St.Side.BOTTOM);
         ok(a.container.get_parent() !== rbox(), 'third-party indicator left the bar');
         ok(P().statusArea.quickSettings.container.get_parent() === rbox(), 'quickSettings stays');
         ok(P().statusArea.dateMenu.container.get_parent() === P()._centerBox, 'dateMenu stays');
@@ -71,13 +71,13 @@ export const run = harness(async () => {
     await test('OverflowTray: destroy restores the original indicator order', async () => {
         const [a, b, c] = [addFake(), addFake(), addFake()];   // each lands at index 0: c, b, a
         const before = rbox().get_children();
-        const tray = new OverflowTray().build(St.Side.TOP);
+        const tray = new OverflowTray(St.Side.TOP);
         ok([a, b, c].every(i => i.container.get_parent() !== rbox()), 'all swept');
         tray.destroy();
         eq(rbox().get_children().map(k => before.indexOf(k)), before.map((_, i) => i), 'same order as before');
     });
     await test('OverflowTray: arrow icon and popup side follow setSide()', () => {
-        const tray = new OverflowTray().build(St.Side.BOTTOM);
+        const tray = new OverflowTray(St.Side.BOTTOM);
         for (const [pos, s] of Object.entries(SIDES)) {
             tray.setSide(s);
             eq(tray._icon.icon_name, ARROWS[pos], pos);
@@ -86,7 +86,7 @@ export const run = harness(async () => {
         tray.destroy();
     });
     await test('OverflowTray: late indicators are swept after idle, click toggles, overview closes it', async () => {
-        const tray = new OverflowTray().build(St.Side.TOP);
+        const tray = new OverflowTray(St.Side.TOP);
         ok(!tray._button.visible, 'hidden while empty');
         const late = addFake();
         ok(late.container.get_parent() === rbox(), 'sweep is deferred, not reentrant');
@@ -111,13 +111,13 @@ export const run = harness(async () => {
         tray.destroy();
     });
     await test('OverflowTray: destroy with a pending sweep does not sweep afterwards', async () => {
-        const tray = new OverflowTray().build(St.Side.TOP), x = addFake();
+        const tray = new OverflowTray(St.Side.TOP), x = addFake();
         tray.destroy();
         await sleep(200);
         ok(x.container.get_parent() === rbox(), 'not swept after destroy');
     });
     await test('OverflowTray: destroy while open; emptied tray closes and hides the arrow', async () => {
-        const f = addFake(), tray = new OverflowTray().build(St.Side.TOP);
+        const f = addFake(), tray = new OverflowTray(St.Side.TOP);
         await sleep(150);
         tray._toggle();
         await sleep(400);
@@ -136,7 +136,7 @@ export const run = harness(async () => {
     // ------------------------------------------------------------------ ClockBubble alone
     const clock = () => P().statusArea.dateMenu;
     await test('ClockBubble: shows after 1.5 s of hover, live text, hides on unhover and calendar', async () => {
-        const ui0 = uiKids(), b = new ClockBubble().build(St.Side.TOP);
+        const ui0 = uiKids(), b = new ClockBubble(St.Side.TOP);
         await move(900, 500);
         await move(...centre(clock()), 100);
         ok(clock().hover, 'pointer hovers the clock');
@@ -169,7 +169,7 @@ export const run = harness(async () => {
         await move(900, 500);
     });
     await test('ClockBubble: destroy cancels the pending timer', async () => {
-        const n = uiKids(), b = new ClockBubble().build(St.Side.TOP);
+        const n = uiKids(), b = new ClockBubble(St.Side.TOP);
         await move(...centre(clock()), 300);
         ok(b._showTimer, 'timer pending');
         b.destroy();
@@ -179,7 +179,7 @@ export const run = harness(async () => {
         await move(900, 500);
     });
     await test('ClockBubble: popup side follows setSide()', () => {
-        const b = new ClockBubble().build(St.Side.TOP);
+        const b = new ClockBubble(St.Side.TOP);
         for (const s of Object.values(SIDES)) {
             b.setSide(s);
             eq(b._popup._arrowSide, s);
