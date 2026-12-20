@@ -24,7 +24,8 @@ To install from source instead, see [docs/INSTALL.md](docs/INSTALL.md).
 ## How it is built
 
 AI coding agents (Claude) write and review the code. The maintainer directs them and decides what ships. Every change
-goes through the same four steps, and the security and stability checks are a large part of them.
+goes through the same four steps, except trivial ones (a constant, a string, documentation), which still need a failing
+test where one is possible and the full suite. The security and stability checks are a large part of the process.
 
 0. **Baseline, design, failing tests.** The full test suite runs first, so a change starts from a known state. Then a
    design is written down, and tests that fail without the change are written before the change.
