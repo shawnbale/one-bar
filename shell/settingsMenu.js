@@ -28,12 +28,13 @@ class BarMenu extends PopupMenu.PopupMenu {
 }
 
 export class SettingsMenu {
-    // `bar` is the bar actor, `thickness` the bar's Thickness, `colorPicker` the ColorPicker the color items start.
-    constructor({settings, bar, thickness, colorPicker}) {
+    // `bar` is the bar actor, `thickness` the bar's Thickness, `colorPicker` the ColorPicker the color items start, `colors` the Colors that know the theme's.
+    constructor({settings, bar, thickness, colorPicker, colors}) {
         this._settings = settings;
         this._bar = bar;
         this._thickness = thickness;
         this._colorPicker = colorPicker;
+        this._colors = colors;
         this._menuKey = null;
         this._undo = new UndoStack(this);
         this._undo.attempt(() => {
@@ -140,12 +141,8 @@ export class SettingsMenu {
 
     // GTK's color dialog, starting from the chosen color, else the theme's.
     _pick(key, title) {
-        const panel = key === 'panel-color', bar = this._bar, inOverview = bar.has_style_pseudo_class('overview');
-        inOverview && bar.remove_style_pseudo_class('overview');   // (the theme's look in the overview is transparent: ask for the one outside it)
-        const theme = panel ? bar.get_theme_node().get_background_color()
-            : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
-        inOverview && bar.add_style_pseudo_class('overview');
-        this._colorPicker.choose(title, panel, cssColor(this._settings.get_string(key)) || cssColor(theme.to_string()),
+        const current = cssColor(this._settings.get_string(key));
+        this._colorPicker.choose(title, key === 'panel-color', current || this._colors.themeColor(key),
             color => this._settings.set_string(key, color));
     }
 

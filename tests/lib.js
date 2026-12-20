@@ -322,7 +322,7 @@ export function setLiveThickness(t) {
         bar()._thickness.setLive(t);
 }
 export const applySettings = () => bar()._apply();
-export const paintBar = () => bar()._paint();
+export const paintBar = () => bar()._colors.paint();
 export const pickColor = (key, title) => bar()._settingsMenu._pick(key, title);
 export const colorPicker = () => bar()._colorPicker._picker;
 export const stageEvent = event => bar()._edgeResize._onStageEvent(global.stage, event);

@@ -12,7 +12,7 @@ import {reparent, uiScale} from './actors.js';
 import {AutoHide} from './autoHide.js';
 import {Clock} from './clock.js';
 import {ClockBubble} from './clockBubble.js';
-import {cssColor} from './colors.js';
+import {Colors} from './colors.js';
 import {DashPatches} from './dashPatches.js';
 import {ColorPicker} from './colorPicker.js';
 import {OverflowTray} from './overflowTray.js';
@@ -21,15 +21,13 @@ import {EDGES, Placement, Thickness} from './placement.js';
 import {SettingsMenu} from './settingsMenu.js';
 import {UndoStack} from './undoStack.js';
 
-const PANEL_EM = 2.2;   // the theme's panel height in em (Yaru: #panel {height: 2.2em})
-
 export class Bar {
     constructor({settings, path}) {
         this._settings = settings;
         this._undo = new UndoStack(this);
         this._thickness = new Thickness(settings, () => this._apply());
         // (Also _dash and _settingsMenu: an undo of a change that never ran must not hit the objects of an earlier build.)
-        this._dash = this._settingsMenu = this._tray = this._bubble = this._autoHide = this._edgeResize = this._clock = null;
+        this._dash = this._settingsMenu = this._tray = this._bubble = this._autoHide = this._edgeResize = this._clock = this._colors = null;
         this._colorPicker = new ColorPicker(path);
         this._placement = new Placement();   // no edge until _apply() finds a monitor
     }
@@ -99,10 +97,12 @@ export class Bar {
         this._undo.do(() => (this._autoHide = new AutoHide({settings, bar: this._bar, placement: this._placement,
             holds: () => Boolean(this._tray?.isOpen || this._edgeResize.isDragging)})), () => this._autoHide?.destroy());
         this._undo.add(() => this._colorPicker.destroy());
-        this._undo.add(() => this._paint(false));   // (runs after _setOrientation(false), which paints once more)
+        // (Registered before the signals, so it runs after them: it undoes the paint of _setOrientation(false) too.)
+        this._undo.do(() => (this._colors = new Colors({settings, bar: this._bar, dash: this._dash, placement: this._placement,
+            thickness: this._thickness})), () => this._colors?.destroy());
         // (?.: undefined when the constructor threw; it has rolled itself back.)
         this._undo.do(() => (this._settingsMenu = new SettingsMenu({settings, bar: this._bar, thickness: this._thickness,
-            colorPicker: this._colorPicker})), () => this._settingsMenu?.destroy());
+            colorPicker: this._colorPicker, colors: this._colors})), () => this._settingsMenu?.destroy());
         // A click on Show Apps opens the app grid (from the window picker too, through the overview's own Show Apps
         // button) or closes the overview; the button follows the overview's own (Super+A, Escape back to the windows).
         this._undo.on(this._dash.showAppsButton, 'clicked', b => !b.checked ? Main.overview.hide()
@@ -122,23 +122,14 @@ export class Bar {
         // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
         this._undo.on(ctx, 'changed', () => this._apply());
         this._boxes.forEach(b => this._undo.on(b, 'child-added', () => (this._setPopupSides(this._placement.side), this._placement.isVertical && this._centreIndicators(true))));
-        // The stock panel's 'overview' look (transparent in the overview): the bar is #panel too, so the theme does the rest.
-        // (Its own _on: the Show Apps 'hiding' handler above is another concern.)
-        // The chosen colors are off there: the bar is painted again.
-        this._undo.on(Main.overview, 'showing', () => (this._bar.add_style_pseudo_class('overview'), this._paint()),
-            'hiding', () => (this._bar.remove_style_pseudo_class('overview'), this._paint()));
-        panel.has_style_pseudo_class('overview') && this._bar.add_style_pseudo_class('overview');   // (no undo: the bar is destroyed with its class)
         // Icons must fit the real room along the bar (y in a vertical one): the dash plus Show Apps, a sibling as large as the
         // icons. The dash's length alone depends on the icon size, which could then flip between two values forever.
         // (Show Apps comes before the dash, so its allocation is already the new one here.)
-        this._undo.on(this._dash._box, 'child-added', () => (this._sizeSeparator(), this._paint()));   // the stock dash creates it icon-tall
+        this._undo.on(this._dash._box, 'child-added', () => (this._sizeSeparator(), this._colors.paint()));   // the stock dash creates it icon-tall
         this._undo.on(this._dash, 'notify::allocation', d => {
             const axis = this._placement.edgeDir[0] ? 'height' : 'width';
             d.setMaxSize(d[axis] + d._showAppsIcon[axis], this._placement.thicknessPx);
         });
-        // New workspaces get dots in the text color.
-        const workspaces = panel.statusArea.activities?.get_first_child();
-        workspaces && this._undo.on(workspaces, 'child-added', () => this._paint());
         this._undo.on(this._bar, 'key-press-event', (_bar, e) => {
             if (e.get_key_symbol() !== Clutter.KEY_Escape)
                 return Clutter.EVENT_PROPAGATE;
@@ -205,7 +196,7 @@ export class Bar {
         this._undo.run();
         // Nothing that is destroyed or disconnected may stay reachable.
         this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._settingsMenu = this._tray =
-            this._bubble = this._autoHide = this._edgeResize = this._clock = this._colorPicker = this._dashPatches =
+            this._bubble = this._autoHide = this._edgeResize = this._clock = this._colors = this._colorPicker = this._dashPatches =
             this._placement = this._thickness = null;
     }
 
@@ -292,7 +283,7 @@ export class Bar {
         const wasVertical = this._placement.isVertical;
         this._placement.isVertical = vertical;   // what is applied now (edgeDir[0] is what the position setting asks for; _apply() brings them together)
         this._alignBattery();
-        this._paint();   // (the font size first: the clock is measured with it)
+        this._colors.paint();   // (the font size first: the clock is measured with it)
         this._clock.fit();
         (vertical || wasVertical) && this._centreIndicators(vertical);   // (a horizontal bar that never was vertical leaves them alone)
         // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
@@ -303,34 +294,6 @@ export class Bar {
         this._sizeSeparator();
         // (Only an expanding container honours START in the dash's BinLayout.)
         container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
-    }
-
-    // The bar's style class and inline style (the font size: the theme sizes its panel and icons in em, so thickness/PANEL_EM scales
-    // them all; and the chosen colors, none in the overview, which has the theme's look), and the style of what the stylesheet cannot
-    // color: the workspace and running dots, whose color is a background. Each is one write of the final value.
-    _paint(colored = true) {
-        const [panel, text] = ['panel-color', 'text-color'].map(key =>
-            colored && !this._bar.has_style_pseudo_class('overview') ? cssColor(this._settings.get_string(key)) : '');
-        this._bar.style_class = [this._placement.isVertical && 'one-bar-vertical', text && 'one-bar-text'].filter(Boolean).join(' ');
-        this._bar.style = `font-size: ${this._thickness.logical / PANEL_EM}px;${panel && `background-color: ${panel};`}${text && `color: ${text};`}`;
-        const fill = color => color && `background-color: ${color};`;
-        // The running dots are white in every theme and showed only on the theme's dark tile, which is gone: with no font color they
-        // take the clock's, the theme's text color. (A label off the stage, taken away by another extension, has no theme node.)
-        const clock = Main.panel.statusArea.dateMenu._clockDisplay;
-        const running = text || (colored && clock.get_stage() ? cssColor(clock.get_theme_node().get_foreground_color().to_string()) : '');
-        Main.panel.statusArea.activities?.get_first_child()?.get_children().forEach(a => a?._dot && this._stamp(a._dot, fill(text)));
-        this._dash?._box.get_children().forEach(c => c.child?._dot && this._stamp(c.child._dot, fill(running)));
-    }
-
-    // Inline style `css` ('': none) in front of the actor's own. Only what was put there (the first occurrence:
-    // it is in front) is taken out again, so a style another extension gave the actor stays.
-    _stamp(a, css) {
-        const own = (a.style ?? '').replace(a._oneBarStyle ?? '', '');
-        if (css)
-            a._oneBarStyle = css;
-        else
-            delete a._oneBarStyle;   // (no property of ours stays on the Shell's actor)
-        a.style = css + own || null;
     }
 
     // A vertical bar centres each indicator's content (an icon box packed to its natural width: filling the button's width would
