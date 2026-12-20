@@ -2,16 +2,12 @@
 // The bar: the one actor that replaces the panel and the dock, and the Shell parts it moves into itself.
 // What it changes in the Shell and which private internals it uses: docs/INTERNALS.md.
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {Dash, DashIcon} from 'resource:///org/gnome/shell/ui/dash.js';
+import {Dash} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
 import {reparent, uiScale} from './actors.js';
 import {ClockBubble} from './clockBubble.js';
@@ -19,35 +15,22 @@ import {cssColor} from './colors.js';
 import {DashPatches} from './dashPatches.js';
 import {ColorPicker} from './colorPicker.js';
 import {OverflowTray} from './overflowTray.js';
-import {Placement, Thickness} from './placement.js';
+import {EDGES, MAX_PX, MIN_PX, Placement, Thickness} from './placement.js';
+import {SettingsMenu} from './settingsMenu.js';
 import {UndoStack} from './undoStack.js';
 
-// edge name -> (dx, dy), the unit vector from the screen centre toward that edge.
-const EDGES = {top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0]};
-const {MOTION, BUTTON_PRESS, BUTTON_RELEASE, KEY_PRESS, KEY_RELEASE} = Clutter.EventType;
+const {MOTION, BUTTON_PRESS, BUTTON_RELEASE} = Clutter.EventType;
 const HIDE_DELAY_MS = 600;  // pointer must have left the bar this long before auto-hide slides it out
 const PANEL_EM = 2.2;   // the theme's panel height in em (Yaru: #panel {height: 2.2em})
-const MIN_PX = 32, MAX_PX = 128;   // bar thickness range in logical px (the schema's range)
 const GRAB_PX = 4;          // logical px of the bar's inner edge that start a thickness drag
-const COLORS = {'panel-color': 'Panel color', 'text-color': 'Font/system icons color'};   // setting -> menu text and picker title
-
-// The stock menu toggles itself on Return, Space and the arrow facing away from the edge pressed on its source actor (50: a
-// key-press-event handler, 51: a KeyController). It should do so only with the bar itself focused: a focused button under it that
-// did not take the key (Activities acts on the release) lets it bubble up to the bar.
-class BarMenu extends PopupMenu.PopupMenu {
-    _onKeyPress(...args) {
-        return global.stage.key_focus === this.sourceActor ? super._onKeyPress(...args) : Clutter.EVENT_PROPAGATE;
-    }
-}
 
 export class Bar {
     constructor({settings, path}) {
         this._settings = settings;
         this._undo = new UndoStack(this);
         this._thickness = new Thickness(settings, () => this._apply());
-        // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier build.)
-        this._dash = this._menu = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
-            this._menuKey = null;
+        // (Also _dash and _settingsMenu: an undo of a change that never ran must not hit the objects of an earlier build.)
+        this._dash = this._settingsMenu = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover = null;
         this._colorPicker = new ColorPicker(path);
         this._clockWrites = this._clockSince = 0;
         this._placement = new Placement();   // no edge until _apply() finds a monitor
@@ -118,15 +101,9 @@ export class Bar {
         this._undo.add(() => (this._hideTimer && GLib.Source.remove(this._hideTimer), this._hideTimer = null));
         this._undo.add(() => this._colorPicker.destroy());
         this._undo.add(() => this._paint(false));   // (runs after _setOrientation(false), which paints once more)
-        this._undo.do(() => this._buildMenu(), () => {
-            // Only switch items are bound: 'state', and by bind() also 'sensitive' (the key's writability).
-            // Unbind both, so the destroyed menu isn't written to.
-            this._menu?._getMenuItems().forEach(i => i.state !== undefined && ['state', 'sensitive'].forEach(p => Gio.Settings.unbind(i, p)));
-            // A menu opened in this frame has queued a relayout and never been allocated: destroyed so, the Shell would go on to
-            // measure the dead BoxPointer (a stock menu destroyed in the frame it opens has the same problem). Allocating it first settles that.
-            this._menu?.actor.get_allocation_box();
-            this._menu?.destroy();
-        });
+        // (?.: undefined when the constructor threw; it has rolled itself back.)
+        this._undo.do(() => (this._settingsMenu = new SettingsMenu({settings, bar: this._bar, thickness: this._thickness,
+            colorPicker: this._colorPicker})), () => this._settingsMenu?.destroy());
         // A click on Show Apps opens the app grid (from the window picker too, through the overview's own Show Apps
         // button) or closes the overview; the button follows the overview's own (Super+A, Escape back to the windows).
         this._undo.on(this._dash.showAppsButton, 'clicked', b => !b.checked ? Main.overview.hide()
@@ -138,7 +115,7 @@ export class Bar {
         this._undo.on(global.window_group, 'notify::visible', () => this._hideUnderFullscreen());
         // A drag's cover has the old stage size; an open menu would stay on the old monitor.
         this._undo.on(Main.layoutManager, 'monitors-changed',
-            () => (this._endDrag(), this._menu.close({animate: false}), this._fillMonitorMenu(), this._apply()));
+            () => (this._endDrag(), this._settingsMenu.close(), this._settingsMenu.fillMonitors(), this._apply()));
         // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
         // (_apply() resizes them too.)
         this._undo.on(panelBox, 'notify::allocation', () => this._sizeCorners());
@@ -181,20 +158,6 @@ export class Bar {
                 return Clutter.EVENT_PROPAGATE;
             global.display.focus_default_window(e.get_time());   // Escape hands focus back to the window, as the stock panel does
             return Clutter.EVENT_STOP;
-        });
-        // The Menu key opens the settings menu from the focused bar; St stops it at the focused widget, so it is caught
-        // on its way down. An app icon keeps its own app menu.
-        this._undo.on(this._bar, 'captured-event', (_bar, e) => e.type() === KEY_PRESS &&
-            e.get_key_symbol() === Clutter.KEY_Menu && !(global.stage.key_focus instanceof DashIcon)
-            ? (this._menu.toggle(), Clutter.EVENT_STOP) : Clutter.EVENT_PROPAGATE);
-        // A key that acted in the menu (_buildMenu() records it; Return or Space on an item closes it) gets its repeated presses
-        // and its release here once the focus is back on the bar (Activities would toggle the overview, a button would click
-        // again): they are dropped. Only a new press of that key (not a repeat) has its own release.
-        this._undo.on(this._bar, 'captured-event', (_bar, e) => {
-            const type = e.type(), key = (type === KEY_PRESS || type === KEY_RELEASE) && e.get_key_symbol() === this._menuKey;
-            const repeat = key && type === KEY_PRESS && e.get_flags() & Clutter.EventFlags.FLAG_REPEATED;
-            key && !repeat && (this._menuKey = null);
-            return repeat || key && type === KEY_RELEASE ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
         });
         this._undo.on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
         // A grab (modal dialog, menu) opened mid edge-drag takes the release: end the drag then.
@@ -264,94 +227,9 @@ export class Bar {
         // A failing undo must not keep the stock panel from coming back (UndoStack.run() goes on past it).
         this._undo.run();
         // Nothing that is destroyed or disconnected may stay reachable.
-        this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._menu = this._tray =
+        this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._settingsMenu = this._tray =
             this._bubble = this._hideTimer = this._dragCover = this._colorPicker = this._dashPatches = this._privacyIndicators =
-            this._positionItems = this._monitorItems = this._monitorSubmenu = this._placement = this._thickness = null;
-    }
-
-    _buildMenu() {
-        // The initial side is irrelevant; _apply() sets the real one.
-        const menu = this._menu = new BarMenu(this._bar, 0.5, St.Side.BOTTOM);
-        // An action first, above the settings; addAction closes the menu. NORMAL windows only, so desktop windows
-        // (ding's) and docks are left alone; skip-taskbar and non-minimizable windows are skipped too.
-        menu.addAction('Minimize all windows', () => global.workspace_manager.get_active_workspace().list_windows()
-            .filter(w => w.get_window_type() === Meta.WindowType.NORMAL && !w.skip_taskbar && w.can_minimize())
-            .forEach(w => w.minimize()));
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const positionItem = new PopupMenu.PopupSubMenuMenuItem('Position');
-        menu.addMenuItem(positionItem);
-        this._positionItems = this._choices(positionItem.menu, 'position',
-            Object.keys(EDGES).map(name => [name, name[0].toUpperCase() + name.slice(1)]));
-        this._monitorSubmenu = new PopupMenu.PopupSubMenuMenuItem('Show on');
-        menu.addMenuItem(this._monitorSubmenu);
-        this._fillMonitorMenu();
-        // "Icon size" is the bar thickness; the slider runs 0..1 over MIN_PX..MAX_PX.
-        const sizeItem = new PopupMenu.PopupBaseMenuItem({activate: false}), slider = new Slider(0);
-        slider.x_expand = true;
-        sizeItem.add_child(sizeItem.label = new St.Label({text: 'Icon size', y_align: Clutter.ActorAlign.CENTER}));   // .label, like PopupMenuItem
-        sizeItem.add_child(slider);
-        // The slider takes the key focus itself and handles Left/Right (as 51's quick sliders do); the row shows it.
-        sizeItem.can_focus = false;
-        slider.connectObject('key-focus-in', () => (sizeItem.active = true), 'key-focus-out', () => (sizeItem.active = false), sizeItem);
-        // A pointer drag moves the bar live and writes dconf once, at its end; arrow keys write at once.
-        slider.connect('drag-begin', () => this._thickness.begin());
-        slider.connect('drag-end', () => this._thickness.commit());
-        slider.connect('notify::value', () => {
-            const t = Math.round(MIN_PX + (MAX_PX - MIN_PX) * slider.value);
-            if (t === this._thickness.logical)
-                return;
-            if (!this._thickness.isLive)
-                this._settings.set_int('thickness', t);
-            else
-                this._thickness.setLive(t);
-        });
-        // (Stock step() continues from _unsnappedValue, which only drags reset: clear it, or a step after an outside change jumps.)
-        const sync = () => (slider._unsnappedValue = null, slider.value = (this._thickness.logical - MIN_PX) / (MAX_PX - MIN_PX));
-        this._settings.connectObject('changed::thickness', sync, slider);   // slider owns the handler
-        sync();
-        menu.addMenuItem(sizeItem);
-        for (const [key, label] of [['auto-hide', 'Auto-hide'], ['overflow-tray', 'Overflow tray'],
-            ['clock-bubble', 'Clock bubble on hover']]) {
-            const item = new PopupMenu.PopupSwitchMenuItem(label, false);
-            this._settings.bind(key, item, 'state', Gio.SettingsBindFlags.DEFAULT);
-            menu.addMenuItem(item);
-        }
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        for (const [key, title] of Object.entries(COLORS))
-            menu.addAction(title, () => this._pick(key, title));
-        menu.addAction('Reset colors', () => Object.keys(COLORS).forEach(key => this._settings.reset(key)));
-        // Closing the menu mid-drag ends the slider drag (`void`: a true return would stop other handlers).
-        menu.connect('open-state-changed', (_menu, open) => void (open || this._thickness.commit()));
-        new PopupMenu.PopupMenuManager(this._bar).addMenu(menu);
-        // The menu actor must be on the stage (uiGroup) to render, but stays hidden until opened.
-        Main.uiGroup.add_child(menu.actor);
-        menu.actor.hide();
-        menu.actor.connect('captured-event', (_actor, e) => (e.type() === KEY_PRESS && (this._menuKey = e.get_key_symbol()), Clutter.EVENT_PROPAGATE));
-    }
-
-    // GTK's color dialog, starting from the chosen color, else the theme's.
-    _pick(key, title) {
-        const panel = key === 'panel-color', bar = this._bar, inOverview = bar.has_style_pseudo_class('overview');
-        inOverview && bar.remove_style_pseudo_class('overview');   // (the theme's look in the overview is transparent: ask for the one outside it)
-        const theme = panel ? bar.get_theme_node().get_background_color()
-            : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
-        inOverview && bar.add_style_pseudo_class('overview');
-        this._colorPicker.choose(title, panel, cssColor(this._settings.get_string(key)) || cssColor(theme.to_string()),
-            color => this._settings.set_string(key, color));
-    }
-
-    // (Re)build the "Show on" items: Primary display ('') and one per connected monitor, like Position's.
-    _fillMonitorMenu() {
-        this._monitorSubmenu.menu.removeAll();
-        this._monitorItems = this._choices(this._monitorSubmenu.menu, 'monitor', [['', 'Primary display'],
-            ...global.backend.get_monitor_manager().get_monitors().filter(m => m.is_active()).map(m =>
-                [m.get_connector(), `${m.get_display_name()} (${m.get_connector()})`])]);
-    }
-
-    // Menu actions that each set the string `key` to a value; returns {value: item}.
-    _choices(menu, key, entries) {
-        return Object.fromEntries(entries.map(([value, label]) =>
-            [value, menu.addAction(label, () => this._settings.set_string(key, value))]));
+            this._placement = this._thickness = null;
     }
 
     // Everything that depends on settings; idempotent, so it runs on every change.
@@ -370,7 +248,7 @@ export class Bar {
         const vertical = dx !== 0, [w, h] = vertical ? [thickPx, monitor.height] : [monitor.width, thickPx];
         const sideChanged = side !== this._placement.side;
         if (sideChanged)
-            this._menu.close({animate: false});   // the open menu is anchored to the old edge (an object: 51's signature; 50 reads it as NONE)
+            this._settingsMenu.close();   // the open menu is anchored to the old edge
         this._placement.side = side;
         this._placement.edgeDir = [dx, dy];   // unit vector toward the bar's edge; [0] !== 0 means a vertical bar
 
@@ -384,11 +262,7 @@ export class Bar {
         this._slide(sideChanged);   // a position change jumps instead of sliding across the screen
         this._setOrientation(vertical);
         this._setPopupSides(side);
-        this._menu.actor.updateArrowSide(side);
-        for (const [items, current] of [[this._positionItems, position],
-            [this._monitorItems, Object.hasOwn(this._monitorItems, connector) ? connector : '']])
-            for (const [name, item] of Object.entries(items))
-                item.setOrnament(name === current ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+        this._settingsMenu.update({position, connector, side});
 
         // Optional widgets: create or destroy to match their setting, then tell them the current side.
         // (destroy() returns undefined, which clears the slot.)
@@ -655,8 +529,7 @@ export class Bar {
             return Clutter.EVENT_STOP;
         } else if (type === BUTTON_PRESS && e.get_button() === 3 && target === bar) {
             // Right-click only counts on the bar background, not on an indicator or app icon.
-            this._menu.setSourceAlignment(dx ? (y - bar.y) / bar.height : (x - bar.x) / bar.width);
-            this._menu.toggle();
+            this._settingsMenu.toggleAt(dx ? (y - bar.y) / bar.height : (x - bar.x) / bar.width);
             return Clutter.EVENT_STOP;
         }
         return Clutter.EVENT_PROPAGATE;

@@ -2,6 +2,10 @@
 // Where the bar is and how thick it is: the state that several modules read while the bar applies its settings.
 // Read it live, never copy it: handlers run in the middle of an apply and must see the values as they are at that moment.
 
+// edge name -> (dx, dy), the unit vector from the screen centre toward that edge.
+export const EDGES = {top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0]};
+export const MIN_PX = 32, MAX_PX = 128;   // bar thickness range in logical px (the schema's range)
+
 // What the bar applied last. Bar.apply() is the only writer.
 export class Placement {
     constructor() {

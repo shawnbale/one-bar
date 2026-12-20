@@ -302,7 +302,7 @@ export const bar = () => inst()._bar;
 // Tests reach the extension's parts only through these, so a part that moves to another module is changed here once.
 export const barActor = () => bar()._bar;
 export const ourDash = () => bar()?._dash;   // (null after disable())
-export const barMenu = () => bar()._menu;
+export const barMenu = () => bar()._settingsMenu.popup;
 export const overflowTray = () => bar()._tray;
 export const clockBubble = () => bar()._bubble;
 export const dragCover = () => bar()._dragCover;
@@ -323,13 +323,13 @@ export function setLiveThickness(t) {
 }
 export const applySettings = () => bar()._apply();
 export const paintBar = () => bar()._paint();
-export const pickColor = (key, title) => bar()._pick(key, title);
+export const pickColor = (key, title) => bar()._settingsMenu._pick(key, title);
 export const colorPicker = () => bar()._colorPicker._picker;
 export const stageEvent = event => bar()._onStageEvent(global.stage, event);
 export const placeLabel = item => bar()._placeLabel(item);
-export const positionItems = () => bar()._positionItems;
-export const monitorItems = () => bar()._monitorItems;
-export const monitorSubmenu = () => bar()._monitorSubmenu;
+export const positionItems = () => bar()._settingsMenu._positionItems;
+export const monitorItems = () => bar()._settingsMenu._monitorItems;
+export const monitorSubmenu = () => bar()._settingsMenu._monitorSubmenu;
 export const panelBoxes = () => bar()._boxes;
 export const boxWrappers = () => bar()._wraps;
 export const undoSize = () => bar()._undo.size;
