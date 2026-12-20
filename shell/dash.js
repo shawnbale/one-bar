@@ -33,18 +33,17 @@ export class OwnDash {
     }
 
     _build() {
-        // The stock Dash never cancels its label timers when destroyed: one still pending would hit the dead dash.
-        // It is destroyed here too, so a failed enable() (the dash not yet in the bar) leaves no orphan.
+        // (Destroyed by the undo as well, so a failed enable(), with the dash not yet in the bar, leaves no orphan.)
         this._undo.do(() => (this.actor = new Dash()), () => this._destroyDash());
         // (Too many icons must not paint over the clock. 51's Dash is reactive, so overview clicks don't fall through:
         // here it would cover the bar's empty space.)
         this.actor.set({x_expand: true, y_expand: true, clip_to_allocation: true, reactive: false});
         this._connectShowApps();
+        // The stock dash creates the separator icon-tall: size it as soon as it is added.
+        this._undo.on(this.actor._box, 'child-added', () => this.sizeSeparator());
         // Icons must fit the real room along the bar (y in a vertical one): the dash plus Show Apps, a sibling as
         // large as the icons. The dash's length alone depends on the icon size, which could then flip between two
         // values forever. (Show Apps comes before the dash, so its allocation is already the new one here.)
-        // (The stock dash creates the separator icon-tall.)
-        this._undo.on(this.actor._box, 'child-added', () => this.sizeSeparator());
         this._undo.on(this.actor, 'notify::allocation', dash => {
             const axis = this._placement.edgeDir[0] ? 'height' : 'width';
             dash.setMaxSize(dash[axis] + dash._showAppsIcon[axis], this._placement.thicknessPx);
@@ -57,6 +56,7 @@ export class OwnDash {
             return;   // (null when new Dash() threw)
         // Mid-drag, a destroyed Dash would keep its DND drag monitor (it no longer hears the overview's item-drag-end).
         dash._endItemDrag();
+        // The stock Dash never cancels its label timers when destroyed: one still pending would hit the dead dash.
         for (const timer of ['_showLabelTimeoutId', '_resetHoverTimeoutId']) {
             if (dash[timer] > 0)
                 GLib.Source.remove(dash[timer]);
@@ -89,8 +89,8 @@ export class OwnDash {
     // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
     setVertical(vertical) {
         const {FILL, START} = Clutter.ActorAlign, {_dashContainer: container, _box: box} = this.actor;
-        for (const a of [box, this.showAppsIcon])
-            a.set({x_expand: vertical, y_expand: !vertical});
+        for (const actor of [box, this.showAppsIcon])
+            actor.set({x_expand: vertical, y_expand: !vertical});
         // Vertically the dash would not shrink below its natural height and push the rest off-screen.
         box.min_height_set = vertical;
         this.sizeSeparator();
@@ -102,7 +102,8 @@ export class OwnDash {
     // Dash tooltip on the inside of the screen, next to the item.
     placeLabel(item) {
         const [dx, dy] = this._placement.edgeDir, label = item.label;
-        const [x, y] = item.get_transformed_position(), [w, h] = item.get_transformed_size();
+        const [x, y] = item.get_transformed_position();
+        const [w, h] = item.get_transformed_size();
         const gap = label.get_theme_node().get_length('-y-offset');
         label.set_position(
             Math.clamp(x + (w - label.width) / 2 - dx * ((w + label.width) / 2 + gap),

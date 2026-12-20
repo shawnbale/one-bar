@@ -2,7 +2,9 @@
 // The list of undos that makes a change reversible. Each change is made as `do(change, undo)`, so the undo sits next
 // to what it reverses. run() calls the undos in reverse order and carries on past any that throws, so one failed undo
 // cannot leave the panel off. The undo is registered before its change runs: a change that throws halfway is undone
-// too, so every undo must cope with a change that did not finish (or did not start).
+// too, so every undo must cope with a change that did not finish (or did not start). A part is made as
+// `do(() => (this._part = new Part()), () => this._part?.destroy())`: the `?.` is there because the constructor may
+// have thrown before the assignment, and it has already rolled itself back.
 export class UndoStack {
     // How a failed undo is reported (a function a test can replace, to see what failed).
     static report = error => console.error(error);

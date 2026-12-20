@@ -31,8 +31,10 @@ export class Bar {
         this._placement = new Placement();   // no edge until _apply() finds a monitor
         this._colorPicker = new ColorPicker(path);
         // Every part starts null: an undo of a change that never ran must not find the part of an earlier build.
-        this._ownDash = this._hider = this._dashPatches = this._autoHide = this._colors = this._settingsMenu = null;
-        this._statusArea = this._edgeResize = this._quickSettings = this._clock = this._tray = this._bubble = null;
+        const parts = ['_ownDash', '_hider', '_dashPatches', '_autoHide', '_colors', '_settingsMenu', '_statusArea',
+            '_edgeResize', '_quickSettings', '_clock', '_tray', '_bubble'];
+        for (const part of parts)
+            this[part] = null;
     }
 
     // Every change is registered with its undo (UndoStack) before it runs, so destroy() puts the stock shell back from
@@ -66,7 +68,6 @@ export class Bar {
     _moveIn() {
         const panel = Main.panel, {layoutManager, ctrlAltTabManager} = Main, {panelBox} = layoutManager;
         this._undo.do(() => layoutManager.addChrome(this.actor), () => this.actor.destroy());
-        // (?.: null when the constructor threw; it has rolled itself back.)
         this._undo.do(() => (this._ownDash = new OwnDash({placement: this._placement})),
             () => this._ownDash?.destroy());
         // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would
@@ -90,7 +91,11 @@ export class Bar {
         // Ctrl+Alt+Tab "Top Bar" should focus our bar, not the off-stage panel.
         const tabItem = ctrlAltTabManager._items.find(item => item.root === panel) ?? {};
         // (popup() lists only items whose proxy is mapped, so the proxy follows too.)
-        this._undo.do(() => (tabItem.root = tabItem.proxy = this.actor), () => (tabItem.root = tabItem.proxy = panel));
+        const retarget = target => {
+            tabItem.root = target;
+            tabItem.proxy = target;
+        };
+        this._undo.do(() => retarget(this.actor), () => retarget(panel));
     }
 
     // (Untracking an untracked actor does nothing, so the undo also works when the change never ran or stopped
@@ -106,7 +111,8 @@ export class Bar {
     // children (and change when an indicator's expanding child shows or hides), so a box could take the bar's free
     // room. A flag given to the constructor, even false, is not computed.
     _moveBoxesIn() {
-        const wraps = this._wraps = this._boxes.map(() => new St.BoxLayout({x_expand: false, y_expand: false}));
+        const wraps = this._boxes.map(() => new St.BoxLayout({x_expand: false, y_expand: false}));
+        this._wraps = wraps;
         this._undo.do(() => {
             this._boxes.forEach((box, i) => reparent(box, wraps[i]));
             const inOrder = [wraps[0], this._ownDash.showAppsIcon, this._ownDash.actor, wraps[1], wraps[2]];
@@ -114,8 +120,7 @@ export class Bar {
         }, () => this._boxes.forEach(box => reparent(box, Main.panel)));   // (the wrappers die with the bar)
     }
 
-    // Each part destroys itself last-created first. (?.: null when its constructor threw; it has rolled itself
-    // back.)
+    // Each part destroys itself last-created first.
     _makeParts() {
         const settings = this._settings, actor = this.actor, placement = this._placement;
         // Stock app icon menus, but opening away from the bar; labels beside the bar; icons sized to the thickness.
@@ -126,6 +131,8 @@ export class Bar {
         const holds = () => Boolean(this._tray?.isOpen || this._edgeResize.isDragging);
         this._undo.do(() => (this._autoHide = new AutoHide({settings, bar: actor, placement, holds})),
             () => this._autoHide?.destroy());
+        // (The picker is made in the constructor; this undo runs after those of the menu and the colors, which start
+        // it.)
         this._undo.add(() => this._colorPicker.destroy());
         // (Registered before the signals, so it runs after them: it undoes the paint of _setOrientation(false) too.)
         this._undo.do(() => (this._colors = new Colors({settings, bar: actor, dash: this._ownDash.actor, placement,
@@ -134,7 +141,8 @@ export class Bar {
             colorPicker: this._colorPicker, colors: this._colors})), () => this._settingsMenu?.destroy());
     }
 
-    // The signals that reach more than one part. Where one signal drives two parts, one handler calls them in order.
+    // The signals that reach more than one part, and the two parts (StatusAreaTweaks, EdgeResize) that must sit among
+    // them in the undo order. Where one signal drives two parts, one handler calls them in order.
     _connectShell() {
         const {layoutManager} = Main, {panelBox} = layoutManager, settings = this._settings;
         // (The window group is hidden by the overview and the lock screen.)
@@ -176,12 +184,11 @@ export class Bar {
         return Clutter.EVENT_STOP;
     }
 
-    // The undos go first: _apply() may throw halfway, after it created the tray. One undo per step, so one that throws
-    // does not skip the others. Popped last first: the edge drag, the tray, the bubble, the orientation
-    // (_setOrientation(false) also puts back the stock clock text and indicator alignments), the popup sides. (No
-    // closing of the open panel menu before the popup sides are reset: a menu still fading out can be allocated once
-    // more at the old edge and keep a flipped _arrowSide, but that is on a closed menu and its next open() recomputes
-    // it.)
+    // Registered before the first _apply(), which may throw halfway after it created the tray. One undo per step, so
+    // one that throws does not skip the others. They run last first: the edge drag ends, the tray and the bubble go,
+    // the orientation returns to horizontal (that also puts back the stock clock text and indicator alignments), and
+    // the popup sides return to TOP. (The open panel menu is not closed first: one still fading out can be allocated
+    // once more at the old edge and keep a flipped _arrowSide, but it is closed and its next open() recomputes it.)
     _registerFinalUndos() {
         this._undo.add(() => this._statusArea.setPopupSides(St.Side.TOP));
         this._undo.add(() => this._setOrientation(false));
@@ -192,10 +199,11 @@ export class Bar {
 
     // Everything that depends on settings; idempotent, so it runs on every change.
     _apply() {
-        const settings = this._settings, position = settings.get_string('position');
-        const [dx, dy] = EDGES[position], side = St.Side[position.toUpperCase()];
+        const position = this._settings.get_string('position');
+        const [dx, dy] = EDGES[position];
+        const side = St.Side[position.toUpperCase()];
         // The monitor the bar lives on: the one whose connector the `monitor` setting names, else the primary.
-        const connector = settings.get_string('monitor');
+        const connector = this._settings.get_string('monitor');
         const monitor = this._findMonitor(connector);
         this._placement.monitor = monitor;
         if (!monitor)
@@ -219,8 +227,9 @@ export class Bar {
     }
 
     _findMonitor(connector) {
-        const {layoutManager} = Main, monitors = global.backend.get_monitor_manager();
-        return layoutManager.monitors[monitors.get_monitor_for_connector(connector)] ?? layoutManager.primaryMonitor;
+        const {layoutManager} = Main;
+        const index = global.backend.get_monitor_manager().get_monitor_for_connector(connector);
+        return layoutManager.monitors[index] ?? layoutManager.primaryMonitor;
     }
 
     // Position and size on the monitor, and the screen space it reserves.
@@ -285,10 +294,13 @@ export class Bar {
 
     _setOrientation(vertical) {
         const orientation = vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
+        const orientables = [this.actor, ...this._boxes, ...this._wraps, ...this._ownDash.orientables];
         // (Another extension may have destroyed Activities.)
         const activities = Main.panel.statusArea.activities?.get_first_child();
-        const orientables = [this.actor, ...this._boxes, ...this._wraps, ...this._ownDash.orientables, activities];
-        orientables.filter(Boolean).forEach(actor => (actor.orientation = orientation));
+        if (activities)
+            orientables.push(activities);
+        for (const actor of orientables)
+            actor.orientation = orientation;
         this._clock.setOrientation(orientation);
         this._quickSettings.setOrientation(orientation);
         const wasVertical = this._placement.isVertical;

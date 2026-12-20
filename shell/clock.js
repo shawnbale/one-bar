@@ -61,9 +61,9 @@ export class Clock {
                 this.fit();
         };
         this._undo.on(clock._clockDisplay, 'notify::text', remeasure);
-        // So does the unread dot below it. (The stock spacer's binding is connected in dateMenu.js's constructor, so
-        // it has run by then. After a scale change the dot has its new size once its texture, a child, is replaced;
-        // notify::height would come during allocation, and Clutter warns.)
+        // So does the unread dot below it. The stock binding that shows or hides the spacer was connected earlier (in
+        // dateMenu.js), so the spacer is already updated when this runs. After a scale change the dot has its new size
+        // once its texture, a child, is replaced; notify::height would come during allocation, and Clutter warns.
         this._undo.on(clock._indicator, 'notify::visible', remeasure, 'child-added', remeasure);
         // And when the bar shows after being hidden (under a fullscreen window): St restyles only mapped widgets, so
         // the clock was measured with its old font. (The whole bar is mapped and styled by the time this fires.)
@@ -80,19 +80,21 @@ export class Clock {
             spacer.visible = !vertical && clock._indicator.visible;
     }
 
-    // The stock 12-hour clock pads a one-digit hour with a figure space (a digit wide, invisible): a wrapped line
-    // would start with it and look off-centre. A vertical bar shows the clock's text without it, a horizontal one the
-    // stock text. The stock binding rewrites the padded text on every tick and format change; that fires notify::text,
-    // whose handler calls fit() again and strips it again. Derived from the label's own text: another extension's text
-    // is only stripped (which converges, so no ping-pong with one that re-sets its text on notify::text), and the
-    // stock text is put back only if the label still holds it, stripped. No write when equal: it would only re-enter
-    // that handler.
+    // The stock 12-hour clock pads a one-digit hour with a figure space (a digit wide, invisible); a wrapped line
+    // would start with it and look off-centre. So a vertical bar shows the text without it, a horizontal bar the
+    // stock text.
+    //
+    // The stock binding rewrites the padded text on every tick and format change; that fires notify::text, whose
+    // handler calls fit() again, which strips it again. The text shown is derived from the label's own text: another
+    // extension's text is only stripped (that converges), and the stock text is put back only if the label holds it,
+    // stripped. Nothing is written when the text is equal: it would only re-enter that handler.
     _fitText(clock, vertical) {
-        // (`_clock?.`: dateMenu._clock exists in Shell 50; not checked in 51, so a missing one only means no stock text.)
+        // (`_clock?.`: dateMenu._clock exists in Shell 50, not checked in 51; without it there is no stock text.)
         const label = clock._clockDisplay, stock = clock._clock?.clock;
         const stockBare = stock?.replaceAll(FIGURE_SPACE, '');
         const shown = this._textToShow(label.text, stock, stockBare, vertical);
-        // A writer that undoes our write on notify::text would loop for ever, each notify after the last write returned.
+        // A writer that undoes our write on notify::text would loop for ever, each notify after the last write
+        // returned.
         const now = GLib.get_monotonic_time();
         if (now - this._writesSince > GLib.USEC_PER_SEC) {
             this._writesSince = now;
@@ -123,7 +125,9 @@ export class Clock {
             return;
         }
         const width = this._bar.width - 2 * clock._minHPadding;
-        const [need, total] = [label, clock.get_first_child()].map(a => a.get_preferred_height(width)[1]);
+        const naturalHeight = actor => actor.get_preferred_height(width)[1];
+        const need = naturalHeight(label);
+        const total = naturalHeight(clock.get_first_child());
         clock.set_height(total - Math.max(need - quarter, 0));
         text.ellipsize = need <= quarter ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
     }

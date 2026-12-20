@@ -94,10 +94,12 @@ export class SettingsMenu {
         }
         if (key !== this._menuKey)
             return Clutter.EVENT_PROPAGATE;
-        const repeat = type === KEY_PRESS && event.get_flags() & Clutter.EventFlags.FLAG_REPEATED;
+        const flags = event.get_flags();
+        const repeat = type === KEY_PRESS && Boolean(flags & Clutter.EventFlags.FLAG_REPEATED);
         if (!repeat)
             this._menuKey = null;
-        return repeat || type === KEY_RELEASE ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+        const dropped = repeat || type === KEY_RELEASE;
+        return dropped ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
     }
 
     _buildMenu() {
@@ -152,7 +154,8 @@ export class SettingsMenu {
 
     // "Icon size" is the bar thickness; the slider runs 0..1 over MIN_PX..MAX_PX.
     _makeSizeItem() {
-        const item = new PopupMenu.PopupBaseMenuItem({activate: false}), slider = new Slider(0);
+        const item = new PopupMenu.PopupBaseMenuItem({activate: false});
+        const slider = new Slider(0);
         slider.x_expand = true;
         // (.label, like PopupMenuItem.)
         item.label = new St.Label({text: 'Icon size', y_align: Clutter.ActorAlign.CENTER});

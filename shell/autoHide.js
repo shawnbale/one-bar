@@ -27,7 +27,8 @@ export class AutoHide {
         this._undo.attempt(() => {
             // Registered first, so it runs after the signals below are disconnected: anything they arm is cleared here.
             this._undo.add(() => this._stopTimer());
-            // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
+            // Re-evaluated here on hover and on the privacy indicators; the Bar also calls schedule() on key focus and
+            // on the auto-hide setting.
             this._undo.on(bar, 'notify::hover', () => this.schedule());
             this._watchPrivacyIndicators();
         });
@@ -44,7 +45,8 @@ export class AutoHide {
     // Move the bar off its edge (auto-hide on and hidden) or back, per `_slidOut` (read here, set by the callers). It
     // animates only with auto-hide on and `instant` falsy; with auto-hide off it just snaps to the shown position.
     slide(instant) {
-        const autoHide = this._settings.get_boolean('auto-hide'), [dx, dy] = this._placement.edgeDir;
+        const autoHide = this._settings.get_boolean('auto-hide');
+        const [dx, dy] = this._placement.edgeDir;
         const hidden = autoHide && this._slidOut;
         // When hidden, 1 px stays on screen so the bar still receives hover.
         const offset = hidden ? this._placement.thicknessPx - 1 : 0;

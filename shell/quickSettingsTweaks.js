@@ -31,20 +31,24 @@ export class QuickSettingsTweaks {
 
     // Each indicator's own icons stack too (e.g. Wi-Fi + VPN).
     setOrientation(orientation) {
-        const indicators = Main.panel.statusArea.quickSettings._indicators;
+        const indicators = this._quickSettings._indicators;
         indicators.orientation = orientation;
-        indicators.get_children().filter(c => c instanceof St.BoxLayout).forEach(c => (c.orientation = orientation));
+        for (const child of indicators.get_children()) {
+            if (child instanceof St.BoxLayout)
+                child.orientation = orientation;
+        }
     }
 
     // Yaru draws the battery 3/16 of the icon right of centre in its charging, charged and plugged-in glyphs, to make
     // room for the bolt. In a vertical bar, shift those back so the battery lines up with the icons above and below.
     alignBattery() {
-        const icon = Main.panel.statusArea.quickSettings._system?._indicator;
+        const icon = this._quickSettings._system?._indicator;
         if (!icon)
             return;
         const names = icon.gicon instanceof Gio.ThemedIcon ? icon.gicon.get_names() : [];
-        const shifted = this._placement.isVertical && St.Settings.get().gtk_icon_theme.startsWith('Yaru') &&
-            /-(charging|charged|plugged-in)-symbolic$/.test(names[0] ?? '');
+        const yaru = St.Settings.get().gtk_icon_theme.startsWith('Yaru');
+        const offCentre = /-(charging|charged|plugged-in)-symbolic$/.test(names[0] ?? '');
+        const shifted = this._placement.isVertical && yaru && offCentre;
         icon.translation_x = shifted ? -3 / 16 * icon.width : 0;
     }
 
@@ -89,7 +93,8 @@ export class QuickSettingsTweaks {
         this._powerIcon.visible = battery;
         if (battery && system)
             indicators.set_child_below_sibling(system, this._quickSettings._brightness ?? null);
-        indicators.set_child_above_sibling(battery || !system ? this._powerIcon : system, null);   // the group's last
+        const last = battery || !system ? this._powerIcon : system;
+        indicators.set_child_above_sibling(last, null);
     }
 
     _onIndicatorAdded(child) {

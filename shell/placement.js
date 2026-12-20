@@ -6,7 +6,7 @@
 export const EDGES = {top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0]};
 export const MIN_PX = 32, MAX_PX = 128;   // bar thickness range in logical px (the schema's range)
 
-// What the bar applied last. Bar.apply() is the only writer.
+// What the bar applied last. Only the Bar writes it (_apply() and _setOrientation()); the others read it.
 export class Placement {
     constructor() {
         this.side = null;          // St.Side of the screen edge the bar sits on

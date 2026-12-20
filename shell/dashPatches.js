@@ -61,8 +61,8 @@ export class DashPatches {
                 // hand the stock code the x of that slot's middle.
                 const others = [this._dragPlaceholder, this._separator].filter(Boolean);
                 const slots = this._box.get_n_children() - others.length;
-                const height = this._box.height - others.reduce((sum, a) => sum + a.height, 0);
-                const width = this._box.width - others.reduce((sum, a) => sum + a.width, 0);
+                const height = this._box.height - others.reduce((sum, item) => sum + item.height, 0);
+                const width = this._box.width - others.reduce((sum, item) => sum + item.width, 0);
                 const slot = Math.floor(y * slots / height);
                 // Under RTL text the stock code reads x mirrored (slot = slots - x's slot); a vertical bar is never
                 // mirrored.
@@ -79,29 +79,33 @@ export class DashPatches {
     _patchAdjustIconSize(inject, ownDash, placement) {
         inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
             const items = [...this._box.get_children(), this._showAppsIcon]
-                .filter(a => a.child?._delegate?.icon && !a.animatingOut);
+                .filter(item => item.child?._delegate?.icon && !item.animatingOut);
             // Each button's padding around its icon, per axis, measured on an icon that has its texture (a new icon in
             // a dash hidden under a fullscreen window has none yet; without any, keep the current size). The stock
             // method throws on a first icon without one (the overview's dash, hidden by us), which would stop its
             // _redisplay() before the new icons show.
-            const probe = items.find(a => a.child._delegate.icon.icon);
+            const probe = items.find(item => item.child._delegate.icon.icon);
+            // Another dash, or ours before it has been given a size (_maxWidth is -1): the stock method. It throws when
+            // the first icon has no texture yet, so then do nothing.
             if (ownDash.actor !== this || this._maxWidth < 0)
                 return probe === items[0] ? orig.call(this) : undefined;
             if (!probe)
                 return;
-            const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
-                .flatMap(a => a.get_preferred_size().slice(2));
-            const n = items.length, padW = buttonW - iconW, padH = buttonH - iconH;
+            const naturalSize = actor => actor.get_preferred_size().slice(2);   // [width, height]
+            const [buttonW, buttonH] = naturalSize(probe.child);
+            const [iconW, iconH] = naturalSize(probe.child._delegate.icon.icon);
+            const count = items.length, padW = buttonW - iconW, padH = buttonH - iconH;
             const [padAlong, padCross] = placement.edgeDir[0] ? [padH, padW] : [padW, padH];
             const spacing = this.get_theme_node().get_length('spacing');
-            // n + 1 shares: the icons, Show Apps (which has no padding) and one spare icon, whose length stays free.
-            const along = (this._maxWidth - n * padAlong - (n - 1) * spacing) / (n + 1);
+            // count + 1 shares: the icons, Show Apps (which has no padding) and one spare icon, whose length stays
+            // free.
+            const along = (this._maxWidth - count * padAlong - (count - 1) * spacing) / (count + 1);
             const size = Math.max(12, Math.floor(Math.min(placement.thicknessPx - padCross, along) / uiScale()));
             if (size === this.iconSize)
                 return;
             this.iconSize = size;
             this.emit('icon-size-changed');
-            items.forEach(a => a.child._delegate.icon.setIconSize(size));
+            items.forEach(item => item.child._delegate.icon.setIconSize(size));
             ownDash.sizeSeparator();
         });
     }
