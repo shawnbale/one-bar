@@ -305,8 +305,8 @@ export const ourDash = () => bar()?._dash;   // (null after disable())
 export const barMenu = () => bar()._settingsMenu.popup;
 export const overflowTray = () => bar()._tray;
 export const clockBubble = () => bar()._bubble;
-export const dragCover = () => bar()._dragCover;
-export const slidOut = () => bar()._slidOut;
+export const dragCover = () => bar()._edgeResize._dragCover;
+export const slidOut = () => bar()._autoHide.isSlidOut;
 export const placement = () => bar()._placement;
 export const edgeDir = () => placement().edgeDir;
 export const setEdgeDir = dir => (placement().edgeDir = dir);
@@ -325,14 +325,15 @@ export const applySettings = () => bar()._apply();
 export const paintBar = () => bar()._paint();
 export const pickColor = (key, title) => bar()._settingsMenu._pick(key, title);
 export const colorPicker = () => bar()._colorPicker._picker;
-export const stageEvent = event => bar()._onStageEvent(global.stage, event);
+export const stageEvent = event => bar()._edgeResize._onStageEvent(global.stage, event);
 export const placeLabel = item => bar()._placeLabel(item);
 export const positionItems = () => bar()._settingsMenu._positionItems;
 export const monitorItems = () => bar()._settingsMenu._monitorItems;
 export const monitorSubmenu = () => bar()._settingsMenu._monitorSubmenu;
 export const panelBoxes = () => bar()._boxes;
 export const boxWrappers = () => bar()._wraps;
-export const undoSize = () => bar()._undo.size;
+// Every undo the extension holds: the Bar's and those of the modules it made.
+export const undoSize = () => bar()._undo.size + Object.values(bar()).reduce((n, part) => n + (part?._undo?.size ?? 0), 0);
 
 // Disable (if needed), preset the settings, enable, park the pointer mid-screen. Returns the instance.
 export async function fresh(over = {}) {

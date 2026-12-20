@@ -609,11 +609,11 @@ export const run = harness(async () => {
             await move(...sliver(pos), 60);   // the bar slides in
             await parkPointer(30);   // and the hide timer starts
             const extra = addFake('right');   // the tray's idle sweep is queued
-            const hand = overflowTray(), barObject = bar();
+            const hand = overflowTray(), autoHide = bar()._autoHide;
             await disable();
             extra.destroy();
             await sleep(1200);   // the 200 ms animation and the 600 ms timer
-            ok(!hand._sweepSource && !barObject._hideTimer, 'no source id is kept');
+            ok(!hand._sweepSource && !autoHide._hideTimer, 'no source id is kept');
             eq(kept(E), [], `kept at ${pos}`);
         }
         eq(errors, [], 'no late callback failed');

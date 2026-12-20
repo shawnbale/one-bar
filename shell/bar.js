@@ -10,19 +10,18 @@ import {Dash} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {reparent, uiScale} from './actors.js';
+import {AutoHide} from './autoHide.js';
 import {ClockBubble} from './clockBubble.js';
 import {cssColor} from './colors.js';
 import {DashPatches} from './dashPatches.js';
 import {ColorPicker} from './colorPicker.js';
 import {OverflowTray} from './overflowTray.js';
-import {EDGES, MAX_PX, MIN_PX, Placement, Thickness} from './placement.js';
+import {EdgeResize} from './edgeResize.js';
+import {EDGES, Placement, Thickness} from './placement.js';
 import {SettingsMenu} from './settingsMenu.js';
 import {UndoStack} from './undoStack.js';
 
-const {MOTION, BUTTON_PRESS, BUTTON_RELEASE} = Clutter.EventType;
-const HIDE_DELAY_MS = 600;  // pointer must have left the bar this long before auto-hide slides it out
 const PANEL_EM = 2.2;   // the theme's panel height in em (Yaru: #panel {height: 2.2em})
-const GRAB_PX = 4;          // logical px of the bar's inner edge that start a thickness drag
 
 export class Bar {
     constructor({settings, path}) {
@@ -30,7 +29,7 @@ export class Bar {
         this._undo = new UndoStack(this);
         this._thickness = new Thickness(settings, () => this._apply());
         // (Also _dash and _settingsMenu: an undo of a change that never ran must not hit the objects of an earlier build.)
-        this._dash = this._settingsMenu = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover = null;
+        this._dash = this._settingsMenu = this._tray = this._bubble = this._autoHide = this._edgeResize = null;
         this._colorPicker = new ColorPicker(path);
         this._clockWrites = this._clockSince = 0;
         this._placement = new Placement();   // no edge until _apply() finds a monitor
@@ -98,7 +97,8 @@ export class Bar {
 
         // Registered before the signal handlers and the _apply undo, so it runs after both: anything they
         // arm (undoing the tray can change key focus) is cleared here.
-        this._undo.add(() => (this._hideTimer && GLib.Source.remove(this._hideTimer), this._hideTimer = null));
+        this._undo.do(() => (this._autoHide = new AutoHide({settings, bar: this._bar, placement: this._placement,
+            holds: () => Boolean(this._tray?.isOpen || this._edgeResize.isDragging)})), () => this._autoHide?.destroy());
         this._undo.add(() => this._colorPicker.destroy());
         this._undo.add(() => this._paint(false));   // (runs after _setOrientation(false), which paints once more)
         // (?.: undefined when the constructor threw; it has rolled itself back.)
@@ -115,7 +115,7 @@ export class Bar {
         this._undo.on(global.window_group, 'notify::visible', () => this._hideUnderFullscreen());
         // A drag's cover has the old stage size; an open menu would stay on the old monitor.
         this._undo.on(Main.layoutManager, 'monitors-changed',
-            () => (this._endDrag(), this._settingsMenu.close(), this._settingsMenu.fillMonitors(), this._apply()));
+            () => (this._edgeResize.endDrag(), this._settingsMenu.close(), this._settingsMenu.fillMonitors(), this._apply()));
         // The stock hot corners size their barriers from panelBox, which is empty now (0 px = dead corner).
         // (_apply() resizes them too.)
         this._undo.on(panelBox, 'notify::allocation', () => this._sizeCorners());
@@ -137,8 +137,6 @@ export class Bar {
             const axis = this._placement.edgeDir[0] ? 'height' : 'width';
             d.setMaxSize(d[axis] + d._showAppsIcon[axis], this._placement.thicknessPx);
         });
-        // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
-        this._undo.on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
         // A wrapped (vertical) clock changes height when its text does (format settings).
         // (Only measures: restyling the bar from here would restyle the dot inside its own texture swap, which crashes the Shell.)
         const remeasure = () => this._placement.isVertical && this._fitClock();
@@ -159,19 +157,14 @@ export class Bar {
             global.display.focus_default_window(e.get_time());   // Escape hands focus back to the window, as the stock panel does
             return Clutter.EVENT_STOP;
         });
-        this._undo.on(global.stage, 'captured-event', (...args) => this._onStageEvent(...args));
+        this._undo.do(() => (this._edgeResize = new EdgeResize({bar: this._bar, placement: this._placement,
+            thickness: this._thickness, onRightClick: fraction => this._settingsMenu.toggleAt(fraction)})),
+        () => this._edgeResize?.destroy());
         // A grab (modal dialog, menu) opened mid edge-drag takes the release: end the drag then.
-        this._undo.on(global.stage, 'notify::key-focus', () => (Main.modalCount > 0 && this._dragCover && this._endDrag(), this._scheduleAutoHide()));
+        this._undo.on(global.stage, 'notify::key-focus', () => (this._edgeResize.endDragIfModal(), this._autoHide.schedule()));
         this._undo.on(settings, 'changed', () => this._apply(),
-            'changed::auto-hide', () => this._scheduleAutoHide());
-        // Auto-hide must never hide a visible privacy indicator.
-        // Quick settings creates its indicators asynchronously, so at login they may not exist yet:
-        // look them up on every check and watch whatever lands in its indicator box.
-        const areas = panel.statusArea, qs = areas.quickSettings;
-        this._privacyIndicators = () => [areas.screenRecording, areas.screenSharing,
-            qs._camera, qs._volumeInput, qs._location, qs._remoteAccess];
-        const watchVisible = a => a && this._undo.on(a, 'notify::visible', () => this._scheduleAutoHide());
-
+            'changed::auto-hide', () => this._autoHide.schedule());
+        const qs = panel.statusArea.quickSettings;
         // A power icon, so the quick-settings button is recognisable (the stock one shows the battery on laptops;
         // with no battery it already shows this very icon, so ours is shown only while the battery toggle is).
         // The stock system indicator may not exist yet at login: hook it when it lands in the box.
@@ -196,11 +189,7 @@ export class Bar {
         () => (powerIcon?.destroy(), systemInBox() && qs._indicators.set_child_above_sibling(qs._system, null)));
         hookSystem();
         syncPowerIcon();
-        // Watch the privacy indicators, now and as they land (only those: each watch adds an undo, and other
-        // extensions' indicators may come and go many times). Quick settings sets qs._camera etc. before adding them.
-        this._privacyIndicators().forEach(watchVisible);
-        this._undo.on(qs._indicators, 'child-added', (_box, child) => (this._privacyIndicators().includes(child) && watchVisible(child),
-            child === qs._system && hookSystem(),
+        this._undo.on(qs._indicators, 'child-added', (_box, child) => (child === qs._system && hookSystem(),
             child instanceof St.BoxLayout && (child.orientation = qs._indicators.orientation),   // a late indicator stacks too
             syncPowerIcon()));   // after hookSystem(): once per arrival; keeps the power glyph last
 
@@ -218,9 +207,9 @@ export class Bar {
         this._undo.add(() => this._setOrientation(false));
         this._undo.add(() => (this._bubble = this._bubble?.destroy()));
         this._undo.add(() => (this._tray = this._tray?.destroy()));
-        this._undo.add(() => this._endDrag());
+        this._undo.add(() => this._edgeResize.endDrag());
         this._apply();
-        this._scheduleAutoHide();
+        this._autoHide.schedule();
     }
 
     destroy() {
@@ -228,7 +217,7 @@ export class Bar {
         this._undo.run();
         // Nothing that is destroyed or disconnected may stay reachable.
         this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._settingsMenu = this._tray =
-            this._bubble = this._hideTimer = this._dragCover = this._colorPicker = this._dashPatches = this._privacyIndicators =
+            this._bubble = this._autoHide = this._edgeResize = this._colorPicker = this._dashPatches =
             this._placement = this._thickness = null;
     }
 
@@ -259,7 +248,7 @@ export class Bar {
         Main.layoutManager.untrackChrome(bar);
         Main.layoutManager.trackChrome(bar, {affectsStruts: !settings.get_boolean('auto-hide')});
         this._hideUnderFullscreen();
-        this._slide(sideChanged);   // a position change jumps instead of sliding across the screen
+        this._autoHide.slide(sideChanged);   // a position change jumps instead of sliding across the screen
         this._setOrientation(vertical);
         this._setPopupSides(side);
         this._settingsMenu.update({position, connector, side});
@@ -426,112 +415,5 @@ export class Bar {
                 0, global.stage.width - label.width),
             Math.clamp(y + (h - label.height) / 2 - dy * ((h + label.height) / 2 + gap),
                 0, global.stage.height - label.height));
-    }
-
-    // Move the bar off its edge (auto-hide on and hidden) or back, per `_slidOut` (read here, set by the
-    // callers). It animates only with auto-hide on and `instant` falsy; with auto-hide off it just snaps
-    // to the shown position.
-    _slide(instant) {
-        const autoHide = this._settings.get_boolean('auto-hide'), [dx, dy] = this._placement.edgeDir;
-        // When hidden, 1 px stays on screen so the bar still receives hover.
-        const hidden = autoHide && this._slidOut, bar = this._bar;
-        const offset = hidden ? this._placement.thicknessPx - 1 : 0;
-        // The hidden bar sticks out of the screen edge; with a neighbouring monitor there it would paint over it and
-        // catch its pointer, so clip the hidden bar to its sliver.
-        const clip = () => hidden && bar.set_clip(dx < 0 ? bar.width - 1 : 0, dy < 0 ? bar.height - 1 : 0,
-            dx ? 1 : bar.width, dy ? 1 : bar.height);
-        if (!hidden)
-            bar.remove_clip();
-        // (With duration 0, ease() runs onComplete at once.)
-        bar.ease({translation_x: dx * offset, translation_y: dy * offset,
-            duration: autoHide && !instant ? 200 : 0, onComplete: clip});
-    }
-
-    // A panel menu is open or the keyboard focus is in the bar (Super+V, Ctrl+Alt+Tab, ...).
-    _keyboardHeld() {
-        return Main.panel.menuManager.activeMenu || this._bar.contains(global.stage.key_focus ?? global.stage);
-    }
-
-    // Re-decide the bar's auto-hide state; called whenever one of its inputs changes.
-    //  - Hard hold (auto-hide off, pointer on the bar, privacy indicator visible): show now, no timer.
-    //  - Soft hold (panel menu open or key focus in the bar): show now, but still arm the timer.
-    //  - Timer: after HIDE_DELAY_MS it slides the bar out, unless a modal, the open tray, a drag or a soft
-    //    hold is active; then it re-checks every HIDE_DELAY_MS, so the bar hides once the hold ends.
-    _scheduleAutoHide() {
-        this._hideTimer && GLib.Source.remove(this._hideTimer);
-        this._hideTimer = null;
-        const held = !this._settings.get_boolean('auto-hide') || this._bar.hover || this._privacyIndicators().some(a => a?.visible);
-        if (held || this._keyboardHeld()) {
-            this._slidOut = false;   // _slidOut is cleared only here; _slide() then moves the bar to match
-            this._slide();
-        }
-        if (held)
-            return;
-        this._hideTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HIDE_DELAY_MS, () => {
-            if (Main.modalCount > 0 || this._tray?.isOpen || this._dragCover || this._keyboardHeld())
-                return GLib.SOURCE_CONTINUE;
-            this._hideTimer = null;
-            this._slidOut = true;
-            this._slide();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    _endDrag() {
-        this._dragCover = this._dragCover?.destroy();   // destroy() returns undefined
-        this._thickness.commit();
-        this._setResizeCursor(false);
-    }
-
-    // Resize cursor on or off; the comparison avoids resetting the cursor on every motion event.
-    _setResizeCursor(on) {
-        const type = Clutter.CursorType;   // vertical bar: the resize runs along x
-        const cursor = !on ? type.INHERIT : this._placement.edgeDir[0] ? type.EW_RESIZE : type.NS_RESIZE;
-        // On the bar (and the drag cover), not the stage: a stage cursor would be drawn over grabs (dialogs, menus) and
-        // would overwrite one that other Shell code set (the dwell-click crosshair).
-        if (this._bar.cursor_type !== cursor)
-            this._bar.cursor_type = cursor;
-    }
-
-    // Stage-wide capture (runs before any actor sees the event): drag-resize via the inner-edge strip
-    // (left button), resize cursor on hover, and right-click on bare bar background toggling the menu.
-    _onStageEvent(_stage, e) {
-        const type = e.type(), bar = this._bar;
-        const monitor = this._placement.monitor;
-        if (!monitor || ![MOTION, BUTTON_PRESS, BUTTON_RELEASE].includes(type))
-            return Clutter.EVENT_PROPAGATE;
-        const [dx, dy] = this._placement.edgeDir;
-        const [x, y] = e.get_coords(), scale = uiScale();
-        // Distance of the pointer from the screen edge the bar sits on (grows toward the screen centre).
-        const fromEdge = dx * ((dx > 0 ? monitor.x + monitor.width : monitor.x) - x) +
-            dy * ((dy > 0 ? monitor.y + monitor.height : monitor.y) - y);
-        // Only pick when the pointer is within the bar's thickness of that edge.
-        const target = fromEdge >= 0 && fromEdge <= this._placement.thicknessPx
-            ? global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y) : null;
-        if (this._dragCover) {
-            if (type === MOTION && e.get_state() & Clutter.ModifierType.BUTTON1_MASK) {
-                this._thickness.setLive(Math.clamp(Math.round(fromEdge / scale), MIN_PX, MAX_PX));   // stored when the drag ends
-            } else if (type === MOTION || type === BUTTON_RELEASE && e.get_button() === 1)   // the release, or a motion without the button (a lost release)
-                this._endDrag();
-            return Clutter.EVENT_STOP;
-        }
-        // The strip spans the whole inner edge, over icons too: the resize cursor tells the user
-        // they are in it.
-        const onResizeEdge = target && bar.contains(target) && fromEdge > this._placement.thicknessPx - GRAB_PX * scale;
-        if (type === MOTION) {
-            this._setResizeCursor(onResizeEdge);
-        } else if (type === BUTTON_PRESS && onResizeEdge && e.get_button() === 1) {
-            // A client window under the pointer would take the events, so a transparent actor covers the stage
-            // for the drag (a Clutter grab alone does not stop the window from getting them). It goes below the modal
-            // dialogs: one that opens mid-drag (polkit, end session) must stay clickable.
-            Main.uiGroup.insert_child_below(this._dragCover = new St.Widget({reactive: true, cursor_type: this._bar.cursor_type,
-                width: global.stage.width, height: global.stage.height}), Main.layoutManager.modalDialogGroup);
-            return Clutter.EVENT_STOP;
-        } else if (type === BUTTON_PRESS && e.get_button() === 3 && target === bar) {
-            // Right-click only counts on the bar background, not on an indicator or app icon.
-            this._settingsMenu.toggleAt(dx ? (y - bar.y) / bar.height : (x - bar.x) / bar.width);
-            return Clutter.EVENT_STOP;
-        }
-        return Clutter.EVENT_PROPAGATE;
     }
 }
