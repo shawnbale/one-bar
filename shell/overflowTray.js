@@ -58,7 +58,6 @@ export class OverflowTray {
         if (this._sweepSource)
             GLib.Source.remove(this._sweepSource);
         this._sweepSource = null;
-        // Index 0 in reverse keeps the original order.
         for (const c of this._content?.get_children().reverse() ?? [])
             reparent(c, Main.panel._rightBox, 0);
         this._popup?.destroy();

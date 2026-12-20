@@ -48,12 +48,12 @@ export class Colors {
         const bar = this._bar, inOverview = bar.has_style_pseudo_class('overview');
         if (inOverview)
             bar.remove_style_pseudo_class('overview');   // (the overview's look is transparent: ask for the other one)
-        const theme = key === 'panel-color'
-            ? bar.get_theme_node().get_background_color()
-            : Main.panel.statusArea.dateMenu._clockDisplay.get_theme_node().get_foreground_color();
+        const color = key === 'panel-color'
+            ? cssColor(bar.get_theme_node().get_background_color().to_string())
+            : this._clockForeground();
         if (inOverview)
             bar.add_style_pseudo_class('overview');
-        return cssColor(theme.to_string());
+        return color;
     }
 
     // The bar's style class and inline style (the font size: the theme sizes its panel and icons in em, so
@@ -94,21 +94,20 @@ export class Colors {
             if (item?._dot)
                 this._stamp(item._dot, fill(text));
         }
-        const running = fill(text || this._clockTextColor(colored));
+        // The running dots are white in every theme and showed only on the theme's dark tile, which is gone: with no font
+        // color they take the clock's.
+        const running = fill(text || (colored ? this._clockForeground() : ''));
         for (const item of this._dash._box.get_children()) {
             if (item.child?._dot)
                 this._stamp(item.child._dot, running);
         }
     }
 
-    // The running dots are white in every theme and showed only on the theme's dark tile, which is gone: with no font
-    // color they take the clock's, the theme's text color. (A label off the stage, taken away by another extension,
-    // has no theme node.)
-    _clockTextColor(colored) {
+    // The clock's text color, the theme's ('' when the label is off the stage, taken away by another extension: it has
+    // no theme node then).
+    _clockForeground() {
         const clock = Main.panel.statusArea.dateMenu._clockDisplay;
-        if (!colored || !clock.get_stage())
-            return '';
-        return cssColor(clock.get_theme_node().get_foreground_color().to_string());
+        return clock.get_stage() ? cssColor(clock.get_theme_node().get_foreground_color().to_string()) : '';
     }
 
     // Inline style `css` ('': none) in front of the actor's own. Only what was put there (the first occurrence: it is

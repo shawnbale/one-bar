@@ -119,9 +119,8 @@ export class Bar {
     _makeParts() {
         const settings = this._settings, actor = this.actor, placement = this._placement;
         // Stock app icon menus, but opening away from the bar; labels beside the bar; icons sized to the thickness.
-        this._undo.do(() => (this._dashPatches = new DashPatches({dash: this._ownDash.actor, bar: actor, placement,
-            sizeSeparator: () => this._ownDash.sizeSeparator(), placeLabel: item => this._ownDash.placeLabel(item)})),
-        () => this._dashPatches?.destroy());
+        this._undo.do(() => (this._dashPatches = new DashPatches({ownDash: this._ownDash, bar: actor, placement})),
+            () => this._dashPatches?.destroy());
         // Registered before the signal handlers and the _apply undo, so it runs after both: anything they arm (undoing
         // the tray can change key focus) is cleared here.
         const holds = () => Boolean(this._tray?.isOpen || this._edgeResize.isDragging);
@@ -209,7 +208,7 @@ export class Bar {
             this._settingsMenu.close();   // the open menu is anchored to the old edge
         this._placement.side = side;
         this._placement.edgeDir = [dx, dy];   // unit vector toward the bar's edge; [0] !== 0 means a vertical bar
-        this._place(monitor, thicknessPx);
+        this._place();
         this._hideUnderFullscreen();
         this._autoHide.slide(sideChanged);   // a position change jumps instead of sliding across the screen
         this._setOrientation(dx !== 0);
@@ -225,8 +224,10 @@ export class Bar {
     }
 
     // Position and size on the monitor, and the screen space it reserves.
-    _place(monitor, thicknessPx) {
-        const [dx, dy] = this._placement.edgeDir, vertical = dx !== 0;
+    _place() {
+        const {monitor, thicknessPx} = this._placement;
+        const [dx, dy] = this._placement.edgeDir;
+        const vertical = dx !== 0;
         const [width, height] = vertical ? [thicknessPx, monitor.height] : [monitor.width, thicknessPx];
         this.actor.set_position(dx > 0 ? monitor.x + monitor.width - width : monitor.x,
             dy > 0 ? monitor.y + monitor.height - height : monitor.y);

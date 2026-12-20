@@ -11,9 +11,10 @@ import {uiScale} from './actors.js';
 import {UndoStack} from './undoStack.js';
 
 export class DashPatches {
-    // `dash` is our Dash, `bar` the bar actor, `placement` the bar's Placement (read live). `sizeSeparator()` and
-    // `placeLabel(item)` are the bar's: the patches call them after resizing icons and showing a label.
-    constructor({dash, bar, placement, sizeSeparator, placeLabel}) {
+    // `ownDash` is our OwnDash (the patches call its sizeSeparator() and placeLabel()), `bar` the bar actor,
+    // `placement` the bar's Placement (read live).
+    constructor({ownDash, bar, placement}) {
+        const dash = ownDash.actor;
         this._undo = new UndoStack(this);
         this._undo.attempt(() => {
             const inject = new InjectionManager();
@@ -31,8 +32,8 @@ export class DashPatches {
             });
             this._patchPopupMenu(inject, dash, placement);
             this._patchHandleDragOver(inject, dash, placement);
-            this._patchAdjustIconSize(inject, dash, placement, sizeSeparator);
-            this._patchShowLabel(inject, bar, placeLabel);
+            this._patchAdjustIconSize(inject, ownDash, placement);
+            this._patchShowLabel(inject, bar, ownDash);
         });
     }
 
@@ -75,7 +76,7 @@ export class DashPatches {
     // Stock sizing picks one of the fixed sizes (16 px icons in a 32 px bar): fill the thickness instead
     // (each button keeps its own small padding), and shrink only when the icons would overflow the room along the bar
     // (_maxWidth, in a vertical bar too: the dash's length plus Show Apps').
-    _patchAdjustIconSize(inject, dash, placement, sizeSeparator) {
+    _patchAdjustIconSize(inject, ownDash, placement) {
         inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
             const items = [...this._box.get_children(), this._showAppsIcon]
                 .filter(a => a.child?._delegate?.icon && !a.animatingOut);
@@ -84,7 +85,7 @@ export class DashPatches {
             // method throws on a first icon without one (the overview's dash, hidden by us), which would stop its
             // _redisplay() before the new icons show.
             const probe = items.find(a => a.child._delegate.icon.icon);
-            if (dash !== this || this._maxWidth < 0)
+            if (ownDash.actor !== this || this._maxWidth < 0)
                 return probe === items[0] ? orig.call(this) : undefined;
             if (!probe)
                 return;
@@ -101,16 +102,16 @@ export class DashPatches {
             this.iconSize = size;
             this.emit('icon-size-changed');
             items.forEach(a => a.child._delegate.icon.setIconSize(size));
-            sizeSeparator();
+            ownDash.sizeSeparator();
         });
     }
 
     // Labels beside the bar.
-    _patchShowLabel(inject, bar, placeLabel) {
+    _patchShowLabel(inject, bar, ownDash) {
         inject.overrideMethod(DashItemContainer.prototype, 'showLabel', orig => function (...args) {
             orig.apply(this, args);
             if (bar.contains(this))   // the dash's items and Show Apps, not the overview's dash
-                placeLabel(this);
+                ownDash.placeLabel(this);
         });
     }
 }

@@ -10,7 +10,6 @@ import {UndoStack} from './undoStack.js';
 export class StatusAreaTweaks {
     // `boxes` are the panel's three boxes, `placement` the bar's Placement (read live).
     constructor({boxes, placement}) {
-        this._placement = placement;
         this._undo = new UndoStack(this);
         this._undo.attempt(() => {
             boxes.forEach(box => this._undo.on(box, 'child-added', () => {

@@ -92,8 +92,7 @@ export class Clock {
         const label = clock._clockDisplay, stock = clock._clock?.clock;
         const stockBare = stock?.replaceAll(FIGURE_SPACE, '');
         const shown = this._textToShow(label.text, stock, stockBare, vertical);
-        // A writer that undoes our write on notify::text would loop for ever, each notify arriving after the last write
-        // returned: at most 20 writes a second, then its text stays until the next second.
+        // A writer that undoes our write on notify::text would loop for ever, each notify after the last write returned.
         const now = GLib.get_monotonic_time();
         if (now - this._writesSince > GLib.USEC_PER_SEC) {
             this._writesSince = now;

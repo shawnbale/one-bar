@@ -9,14 +9,14 @@ import {cssColor} from './colors.js';
 export class ColorPicker {
     // `path` is the extension's directory.
     constructor(path) {
-        this.path = path;
+        this._path = path;
         this._picker = null;
     }
 
     // Opens the dialog on `startColor`; `alpha` lets the user choose transparency. `onColor(color)` gets an `rgba()`.
     choose(title, alpha, startColor, onColor) {
         this._picker?.force_exit();
-        const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this.path}/picker/color-picker.js`, title,
+        const picker = this._picker = Gio.Subprocess.new(['gjs', '-m', `${this._path}/picker/color-picker.js`, title,
             alpha ? 'alpha' : '', startColor], Gio.SubprocessFlags.STDOUT_PIPE);
         picker.communicate_utf8_async(null, null, (_picker, res) => {
             const color = cssColor(picker.communicate_utf8_finish(res)[1].trim());
