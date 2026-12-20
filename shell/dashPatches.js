@@ -23,9 +23,11 @@ export class DashPatches {
                 // Stock icons leave their menus in uiGroup.
                 dash._box.get_children().forEach(c => c.child?._menu?.destroy());
                 inject.clear();
-                // popupMenu is inherited from AppIcon; inject.clear() restores it as DashIcon's own property, which would
-                // hide later AppIcon.prototype.popupMenu patches (other extensions) from DashIcons, so it is deleted again.
-                ownPopupMenu || delete DashIcon.prototype.popupMenu;
+                // popupMenu is inherited from AppIcon; inject.clear() restores it as DashIcon's own property, which
+                // would hide later AppIcon.prototype.popupMenu patches (other extensions) from DashIcons, so it is
+                // deleted again.
+                if (!ownPopupMenu)
+                    delete DashIcon.prototype.popupMenu;
             });
             this._patchPopupMenu(inject, dash, placement);
             this._patchHandleDragOver(inject, dash, placement);
@@ -53,15 +55,16 @@ export class DashPatches {
     _patchHandleDragOver(inject, dash, placement) {
         inject.overrideMethod(Dash.prototype, 'handleDragOver', orig => function (source, actor, x, y, ...rest) {
             if (dash === this && placement.edgeDir[0]) {
-                // The stock code turns x into a slot (an index in the box), leaving the placeholder and the separator out
-                // of both the count and the box width. Find the slot under the pointer along y the same way, then hand the
-                // stock code the x of that slot's middle.
+                // The stock code turns x into a slot (an index in the box), leaving the placeholder and the separator
+                // out of both the count and the box width. Find the slot under the pointer along y the same way, then
+                // hand the stock code the x of that slot's middle.
                 const others = [this._dragPlaceholder, this._separator].filter(Boolean);
                 const slots = this._box.get_n_children() - others.length;
                 const height = this._box.height - others.reduce((sum, a) => sum + a.height, 0);
                 const width = this._box.width - others.reduce((sum, a) => sum + a.width, 0);
                 const slot = Math.floor(y * slots / height);
-                // Under RTL text the stock code reads x mirrored (slot = slots - x's slot); a vertical bar is never mirrored.
+                // Under RTL text the stock code reads x mirrored (slot = slots - x's slot); a vertical bar is never
+                // mirrored.
                 const xSlot = this.text_direction === Clutter.TextDirection.RTL ? slots - slot : slot;
                 x = height > 0 && slots > 0 ? (xSlot + 0.5) * width / slots : 0;
             }
@@ -76,9 +79,10 @@ export class DashPatches {
         inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
             const items = [...this._box.get_children(), this._showAppsIcon]
                 .filter(a => a.child?._delegate?.icon && !a.animatingOut);
-            // Each button's padding around its icon, per axis, measured on an icon that has its texture (a new icon in a
-            // dash hidden under a fullscreen window has none yet; without any, keep the current size). The stock method throws
-            // on a first icon without one (the overview's dash, hidden by us), which would stop its _redisplay() before the new icons show.
+            // Each button's padding around its icon, per axis, measured on an icon that has its texture (a new icon in
+            // a dash hidden under a fullscreen window has none yet; without any, keep the current size). The stock
+            // method throws on a first icon without one (the overview's dash, hidden by us), which would stop its
+            // _redisplay() before the new icons show.
             const probe = items.find(a => a.child._delegate.icon.icon);
             if (dash !== this || this._maxWidth < 0)
                 return probe === items[0] ? orig.call(this) : undefined;
@@ -86,9 +90,11 @@ export class DashPatches {
                 return;
             const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
                 .flatMap(a => a.get_preferred_size().slice(2));
-            const n = items.length, [padAlong, padCross] = placement.edgeDir[0] ? [buttonH - iconH, buttonW - iconW] : [buttonW - iconW, buttonH - iconH];
+            const n = items.length, padW = buttonW - iconW, padH = buttonH - iconH;
+            const [padAlong, padCross] = placement.edgeDir[0] ? [padH, padW] : [padW, padH];
+            const spacing = this.get_theme_node().get_length('spacing');
             // n + 1 shares: the icons, Show Apps (which has no padding) and one spare icon, whose length stays free.
-            const along = (this._maxWidth - n * padAlong - (n - 1) * this.get_theme_node().get_length('spacing')) / (n + 1);
+            const along = (this._maxWidth - n * padAlong - (n - 1) * spacing) / (n + 1);
             const size = Math.max(12, Math.floor(Math.min(placement.thicknessPx - padCross, along) / uiScale()));
             if (size === this.iconSize)
                 return;

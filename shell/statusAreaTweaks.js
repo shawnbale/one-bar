@@ -25,16 +25,18 @@ export class StatusAreaTweaks {
         this._undo.run();
     }
 
-    // A vertical bar centres each indicator's content (an icon box packed to its natural width: filling the button's width would
-    // leave each icon at the start of its box: quick settings' icons, an AppIndicator's box); `false` puts the stock FILL back.
-    // The clock and Activities lay themselves out.
+    // A vertical bar centres each indicator's content (an icon box packed to its natural width: filling the button's
+    // width would leave each icon at the start of its box: quick settings' icons, an AppIndicator's box); `false` puts
+    // the stock FILL back. The clock and Activities lay themselves out.
     centreIndicators(vertical) {
-        const {statusArea: areas} = Main.panel, {CENTER, FILL} = Clutter.ActorAlign, [from, to] = vertical ? [FILL, CENTER] : [CENTER, FILL];
-        for (const a of Object.values(areas)) {
-            const content = a !== areas.dateMenu && a !== areas.activities && a?.get_first_child?.();   // (?.(): an extension may keep a non-actor)
+        const areas = Main.panel.statusArea, {CENTER, FILL} = Clutter.ActorAlign;
+        const [from, to] = vertical ? [FILL, CENTER] : [CENTER, FILL];
+        for (const area of Object.values(areas)) {
+            const content = area !== areas.dateMenu && area !== areas.activities && area?.get_first_child?.();
             if (!content)
                 continue;
-            if (content.x_align === from && (vertical || content._oneBarCentred)) {   // (only what we centred goes back: an own CENTER, START or END stays)
+            // (Only what we centred goes back: an own CENTER, START or END stays.)
+            if (content.x_align === from && (vertical || content._oneBarCentred)) {
                 content._oneBarCentred = true;   // (a property of the wrapper, which lives as long as its actor)
                 content.set({x_align: to});
             }
@@ -44,12 +46,8 @@ export class StatusAreaTweaks {
     }
 
     // Open popup menus of the panel indicators away from the bar.
-    _setPopupSides(side) {
-        Object.values(Main.panel.statusArea).forEach(a => a?.menu?._boxPointer?.updateArrowSide(side));   // (an extension may leave a null)
-    }
-
-    // Open popup menus of the panel indicators away from the bar.
     setPopupSides(side) {
-        Object.values(Main.panel.statusArea).forEach(a => a?.menu?._boxPointer?.updateArrowSide(side));   // (an extension may leave a null)
+        for (const area of Object.values(Main.panel.statusArea))
+            area?.menu?._boxPointer?.updateArrowSide(side);   // (an extension may leave a null)
     }
 }

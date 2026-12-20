@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The bar's own stock Dash (the app icons and Show Apps), and the hiding of the overview's one. Private internals touched:
-// docs/INTERNALS.md.
+// The bar's own stock Dash (the app icons and Show Apps), and the hiding of the overview's one. Private internals
+// touched: docs/INTERNALS.md.
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
@@ -40,10 +40,11 @@ export class OwnDash {
         // here it would cover the bar's empty space.)
         this.actor.set({x_expand: true, y_expand: true, clip_to_allocation: true, reactive: false});
         this._connectShowApps();
-        // Icons must fit the real room along the bar (y in a vertical one): the dash plus Show Apps, a sibling as large as the
-        // icons. The dash's length alone depends on the icon size, which could then flip between two values forever.
-        // (Show Apps comes before the dash, so its allocation is already the new one here.)
-        this._undo.on(this.actor._box, 'child-added', () => this.sizeSeparator());   // the stock dash creates it icon-tall
+        // Icons must fit the real room along the bar (y in a vertical one): the dash plus Show Apps, a sibling as
+        // large as the icons. The dash's length alone depends on the icon size, which could then flip between two
+        // values forever. (Show Apps comes before the dash, so its allocation is already the new one here.)
+        // (The stock dash creates the separator icon-tall.)
+        this._undo.on(this.actor._box, 'child-added', () => this.sizeSeparator());
         this._undo.on(this.actor, 'notify::allocation', dash => {
             const axis = this._placement.edgeDir[0] ? 'height' : 'width';
             dash.setMaxSize(dash[axis] + dash._showAppsIcon[axis], this._placement.thicknessPx);
@@ -75,7 +76,8 @@ export class OwnDash {
             else
                 Main.overview.showApps();
         });
-        this._undo.on(Main.overview.dash.showAppsButton, 'notify::checked', source => (button.checked = source.checked));
+        const overviewButton = Main.overview.dash.showAppsButton;
+        this._undo.on(overviewButton, 'notify::checked', source => (button.checked = source.checked));
         this._undo.on(Main.overview, 'hiding', () => (button.checked = false));
     }
 
@@ -93,7 +95,8 @@ export class OwnDash {
         box.min_height_set = vertical;
         this.sizeSeparator();
         // (Only an expanding container honours START in the dash's BinLayout.)
-        container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
+        container.set({x_expand: true, y_expand: true,
+            x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
     }
 
     // Dash tooltip on the inside of the screen, next to the item.
