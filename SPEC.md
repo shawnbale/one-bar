@@ -9,8 +9,9 @@ one-bar merges the top panel and the dock into a single bar that can sit on any 
 right). Nothing else.
 
 **Prime directive: readable and auditable first, then short.** A reviewer reads every module in one sitting: one
-statement per line, good names, short functions, modules under about 250 lines, lines under 120 characters. Every
-line must earn its place. Reuse GNOME Shell's own widgets (`Main.panel`'s boxes and indicators, `Dash`, `PopupMenu`, `Slider`,
+statement per line (a `const` may declare several names only for a destructuring pair or plain values, a call per name
+gets its own line), good names, short functions, modules under about 250 lines (about 300 for `bar.js`, which owns the
+order of everything), lines under 120 characters. Every line must earn its place. Reuse GNOME Shell's own widgets (`Main.panel`'s boxes and indicators, `Dash`, `PopupMenu`, `Slider`,
 `BoxPointer`, symbolic icons) and the theme. No preferences window and no `prefs.js`: settings live in the bar's
 right-click menu.
 
@@ -150,15 +151,16 @@ overflow tray is open, or an edge drag is running. Privacy indicators must never
 ## The optional widgets (`shell/overflowTray.js`, `shell/clockBubble.js`)
 
 ```js
-new OverflowTray().build(side)   // side: St.Side of the screen edge the bar is on; returns the object
-    .setSide(side)               // the bar was re-applied: close, then update the arrow, popup side and stacking
-    .isOpen                      // true while the popup is shown
-    .destroy()                   // put every indicator back in order and remove the button; returns undefined
-new ClockBubble().build(side)    // the same without isOpen
+new OverflowTray(side)   // side: St.Side of the screen edge the bar is on; the constructor builds everything
+    .setSide(side)       // the bar was re-applied: close, then update the arrow, popup side and stacking
+    .isOpen              // true while the popup is shown
+    .destroy()           // put every indicator back in order and remove the button; returns undefined
+new ClockBubble(side)    // the same without isOpen
 ```
 
-`shell/bar.js` creates and destroys both as their settings toggle. `destroy()` also works after a `build()` that threw
-halfway. Both are plain JS classes.
+`shell/bar.js` creates and destroys both as their settings toggle, and stores one only when its constructor has
+returned. Both are plain JS classes with their own `UndoStack`, like the other modules: a constructor that throws, also
+when the user switches the setting on at run time, undoes what it did and leaves nothing behind.
 
 * **OverflowTray**: an arrow button just before quick settings, hidden while the tray is empty. It toggles a non-modal
   `BoxPointer`, so that a click on an indicator inside opens that indicator's own menu. It holds every indicator of
@@ -172,8 +174,9 @@ halfway. Both are plain JS classes.
 ## Lifecycle rules
 
 * Every change in `enable()` is an `UndoStack` `do(change, undo)` or `on(object, signals…)` pair. Each module that
-  changes the Shell keeps its own stack and undoes itself in `destroy()`; the `Bar` destroys them in reverse order. The undo is registered before
-  its change runs, so every undo copes with a change that never ran or stopped halfway.
+  changes the Shell keeps its own stack and undoes itself in `destroy()`; the `Bar` destroys them in reverse order.
+  `ColorPicker` is the only part without a stack: it owns one subprocess and kills it in `destroy()`. The undo is
+  registered before its change runs, so every undo copes with a change that never ran or stopped halfway.
 * `disable()` is synchronous: it runs the undos in reverse order, logs one that throws and carries on. A throw in
   `enable()` runs the same rollback. Afterwards the shell looks and behaves exactly as before, any number of times
   (GNOME disables extensions on screen lock).
@@ -181,9 +184,8 @@ halfway. Both are plain JS classes.
   foreign dash whose first icon has no texture yet, on which the stock method throws).
 * Signals on Shell objects use `connectObject`; plain `connect` is only for actors one-bar creates and destroys itself.
 * Never key a WeakMap or WeakSet by GJS actor wrappers: they can be collected.
-* One Bar's own code writes only its own GSettings, uses no network or files, and runs one subprocess, the color picker. The
-  stock parts it uses also write: GTK's color dialog keeps its recent custom colors in `org.gtk.gtk4.Settings.ColorChooser`,
-  the reused stock Dash writes `favorite-apps`, and the stock app grid then rewrites `app-picker-layout`.
+* One Bar's own code writes only its own GSettings, uses no network or files, and runs one subprocess, the color picker;
+  the stock parts it uses also write (see "Reach" in `docs/INTERNALS.md`).
 
 ## Testing rules
 

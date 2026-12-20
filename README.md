@@ -25,13 +25,14 @@ To install from source instead, see [docs/INSTALL.md](docs/INSTALL.md).
 ## How it is built
 
 AI coding agents (Claude) write and review the code. The maintainer directs them and decides what ships. Every change
-goes through a preparation step and then four steps, except trivial ones (a constant, a string, documentation), which still need a failing
-test where one is possible and the full suite. The security and stability checks are a large part of the process. The
-agents and the reviews run outside this repository; what can be checked here are the tests and
+goes through a preparation step and then four steps, except trivial ones (a constant, a string, documentation), which
+still need a failing test where one is possible and the full suite. The security and stability checks are a large part
+of the process. The agents and the reviews run outside this repository; what can be checked here are the tests and
 [docs/TESTING.md](docs/TESTING.md).
 
-0. **Preparation: baseline, design, failing tests.** The full test suite runs first, so a change starts from a known state. Then a
-   design is written down, and tests that fail without the change are written before the change.
+The preparation comes first: the full test suite runs, so a change starts from a known state, then a design is written
+down, and tests that fail without the change are written before the change.
+
 1. **Implementation.** Coding agents implement the change in separate git worktrees, directed by the maintainer.
 2. **Attempts to break it.** Two separate testing agents work on it. One writes behaviour and regression tests, and
    runs mutation checks: it breaks the code on purpose to see that the tests notice. The other takes screenshots and
@@ -47,8 +48,9 @@ agents and the reviews run outside this repository; what can be checked here are
 - **Undo.** `disable()` undoes every change in reverse order. Each undo is registered before its change runs, so a
   failure halfway through `enable()` is rolled back the same way, and a failing undo is logged without stopping the
   rest. Tests enable and disable the extension many times and compare the Shell before and after.
-- **No leaks.** No signal handler, timer or actor stays behind after `disable()`; tests count them. A run also fails
-  if a GLib source is removed twice.
+- **No leaks.** No signal handler, timer or actor stays behind after `disable()`. Tests compare the signal handlers,
+  the GLib timers, the Shell's top-level actors and the panel's state before and after. A run also fails if a GLib
+  source is removed twice.
 - **Reach.** The extension uses no network, reads and writes no files, and does not touch the clipboard. It has no
   telemetry. One Bar's own code writes only its own GSettings. The stock parts it uses also write: GTK's color dialog
   keeps its recent custom colors (`org.gtk.gtk4.Settings.ColorChooser`), the reused Dash writes the favourite apps, and
