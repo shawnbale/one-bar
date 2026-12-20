@@ -196,7 +196,7 @@ export const run = harness(async () => {
             eq(edgeDir().map(Math.abs).reduce((x, y) => x + y), 1, `${pos} unit vector`);
         }
     });
-    await test('_placeLabel: label sits on the inside for every edge and is clamped to the stage', async () => {
+    await test('placeLabel: label sits on the inside for every edge and is clamped to the stage', async () => {
         await fresh();
         const label = ourDash()._showAppsIcon.label;   // a real, themed dash label
         label.set_text('Tooltip');

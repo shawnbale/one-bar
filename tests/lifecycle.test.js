@@ -440,7 +440,7 @@ export const run = harness(async () => {
         let step = 0, n = 0;
         restore = await patchUndoDo((register, change, undo) => {
             n++;
-            if (String(change).includes('track('))
+            if (String(change).includes('_trackPanelBox(false)'))
                 step = n;
             return register(change, undo);
         });
@@ -492,7 +492,7 @@ export const run = harness(async () => {
         // A renamed private: our Dash's _showAppsIcon reads undefined in enable() itself (the 2nd of the five actors moved).
         Object.defineProperty(Dash.prototype, '_showAppsIcon', {configurable: true,
             get() {
-                return new Error().stack.split('\n')[2].startsWith('build') ? undefined : this._libShowApps;   // (1 is OwnDash's getter)
+                return new Error().stack.includes('_moveBoxesIn') ? undefined : this._libShowApps;
             },
             set(v) {
                 this._libShowApps = v;
