@@ -34,6 +34,7 @@ async function execute(argv, env = {}) {
         }
     }));
     ok(process.get_successful(), `${argv.join(' ')}: ${output}`);
+    return output;
 }
 
 // pack.sh's zip, installed into a data directory of its own: what a user gets from the website.
@@ -65,6 +66,27 @@ export const run = harness(async () => {
         const extra = files.filter(f => !/\.js$|^(LICENSE|metadata\.json|stylesheet\.css|schemas\/(org\.gnome\.shell\.extensions\.one-bar\.gschema\.xml|gschemas\.compiled))$/.test(f) ||
             /^tests\/|\.test\.js$/.test(f));
         eq(extra, [], 'files that do not belong in it');
+    });
+
+    await test('pack.sh works from any directory, into a path with spaces or one that does not exist yet, and without .git', async () => {
+        if (!GLib.find_program_in_path('gnome-extensions') || !GLib.find_program_in_path('unzip'))
+            skip('no gnome-extensions or unzip tool');
+        const tmp = GLib.dir_make_tmp('onebar-pack-XXXXXX');
+        defer(() => execute(['rm', '-rf', tmp]));
+        const names = async zip => (await execute(['unzip', '-Z1', zip])).split('\n').filter(Boolean).sort();
+        const zip = `${UUID}.shell-extension.zip`;
+        // A copy of the sources only: no .git, no worktree directories (what a release tarball holds).
+        const copy = `${tmp}/copy`;
+        await execute(['mkdir', copy]);
+        await execute(['bash', '-c', 'tar -C "$1" --exclude=.git --exclude=.claude -cf - . | tar -C "$2" -xf -', 'x', ext().path, copy]);
+        ok(!GLib.file_test(`${copy}/.git`, GLib.FileTest.EXISTS), 'the copy has no .git');
+        const out = `${tmp}/with space/not yet/there`;
+        await execute(['bash', '-c', 'cd / && bash "$1/pack.sh" "$2"', 'x', copy, out]);
+        const reference = await names(`${out}/${zip}`);
+        ok(reference.includes('LICENSE') && reference.includes('widgets.js') && reference.includes('color-picker.js'), `${reference}`);
+        // The same from the repository itself, with a relative output directory.
+        await execute(['bash', '-c', 'cd "$1" && bash ./pack.sh ../rel-out', 'x', copy]);
+        eq(await names(`${tmp}/rel-out/${zip}`), reference, 'same contents from the repository with a relative directory');
     });
 
     await test('every file a packaged script imports or runs is in the package', async () => {
