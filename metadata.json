@@ -3,7 +3,7 @@
   "url": "https://github.com/shawnbale/one-bar",
   "name": "one-bar",
   "version-name": "1.0",
-  "description": "Merges the top panel and the dock into a single bar on any screen edge.",
+  "description": "A no-frills GNOME Shell extension that merges the top panel and the dash into one Windows-like taskbar on any screen edge. Built to be lean and easily audited, with a focus on stability and security.",
   "shell-version": ["50", "51"],
   "settings-schema": "org.gnome.shell.extensions.one-bar"
 }
