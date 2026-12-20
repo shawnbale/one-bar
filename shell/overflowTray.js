@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The overflow tray: moves third-party indicators out of the panel's right box into a popup behind an arrow button;
 // Shell-owned indicators (BUILT_INS) always stay in the bar. `new OverflowTray().build(side)` makes it; destroy() puts
-// everything back, also after a build() that threw halfway (it returns undefined; extension.js uses that to clear its slot).
-// Private internals touched: docs/INTERNALS.md.
+// everything back, also after a build() that threw halfway. Private internals touched: docs/INTERNALS.md.
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -44,7 +43,8 @@ export class OverflowTray {
     }
 
     setSide(side) {
-        this._popup.close(BoxPointer.PopupAnimation.NONE);   // the bar moved or changed: an open popup would stay behind
+        // The bar moved or changed: an open popup would stay behind.
+        this._popup.close(BoxPointer.PopupAnimation.NONE);
         this._icon.icon_name = ARROW_ICONS[side];
         this._popup.updateArrowSide(side);
         // Stack the tray's contents the way the bar runs.
@@ -55,7 +55,8 @@ export class OverflowTray {
     destroy() {
         Main.panel._rightBox.disconnectObject(this);
         Main.overview.disconnectObject(this);
-        this._sweepSource && GLib.Source.remove(this._sweepSource);
+        if (this._sweepSource)
+            GLib.Source.remove(this._sweepSource);
         this._sweepSource = null;
         // Index 0 in reverse keeps the original order.
         for (const c of this._content?.get_children().reverse() ?? [])

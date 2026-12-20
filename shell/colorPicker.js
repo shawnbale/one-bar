@@ -20,7 +20,8 @@ export class ColorPicker {
             alpha ? 'alpha' : '', startColor], Gio.SubprocessFlags.STDOUT_PIPE);
         picker.communicate_utf8_async(null, null, (_picker, res) => {
             const color = cssColor(picker.communicate_utf8_finish(res)[1].trim());
-            this._picker === picker && color && onColor(color);
+            if (this._picker === picker && color)
+                onColor(color);
         });
     }
 
