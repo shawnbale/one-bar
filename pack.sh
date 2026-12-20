@@ -6,7 +6,7 @@
 set -e
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OUT=$(mkdir -p "${1:-.}" && cd "${1:-.}" && pwd)
-EXTRA=(LICENSE widgets.js color-picker.js)   # files and directories, relative to the repository
+EXTRA=(LICENSE shell picker)   # files and directories, relative to the repository
 cd "$ROOT"
 args=()
 for f in "${EXTRA[@]}"; do   # (gnome-extensions pack skips a missing extra source without a word)

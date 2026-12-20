@@ -54,17 +54,18 @@ export const run = harness(async () => {
     await test('pack.sh fails, and says so, when a file it lists is missing', async () => {
         const tmp = GLib.dir_make_tmp('onebar-nopack-XXXXXX');
         defer(() => execute(['rm', '-rf', tmp]));
-        const files = 'pack.sh metadata.json extension.js stylesheet.css LICENSE color-picker.js schemas';
+        const files = 'pack.sh metadata.json extension.js stylesheet.css LICENSE picker schemas';
         await execute(['bash', '-c', `mkdir "$2/tree" && cd "$1" && cp -r ${files} "$2/tree"`, 'copy', ext().path, tmp]);
         const [success, output] = await spawn(['bash', `${tmp}/tree/pack.sh`, `${tmp}/out`]);
-        ok(!success, 'pack.sh fails without widgets.js');
-        ok(output.includes('widgets.js'), `it names the file: ${output}`);
+        ok(!success, 'pack.sh fails without the shell directory');
+        ok(output.includes('shell'), `it names the file: ${output}`);
         ok(!GLib.file_test(`${tmp}/out/${UUID}.shell-extension.zip`, GLib.FileTest.EXISTS), 'it builds no zip');
     });
 
     await test('the package holds the licence and the code, and nothing that is not needed to run', async () => {
         const dir = await installedPackage(), files = filesIn(dir);
-        for (const needed of ['LICENSE', 'extension.js', 'metadata.json', 'stylesheet.css', 'schemas/org.gnome.shell.extensions.one-bar.gschema.xml'])
+        for (const needed of ['LICENSE', 'extension.js', 'metadata.json', 'stylesheet.css', 'shell/bar.js', 'picker/color-picker.js',
+            'schemas/org.gnome.shell.extensions.one-bar.gschema.xml'])
             ok(files.includes(needed), `${needed} is in the package: ${files}`);
         const extra = files.filter(f => !/\.js$|^(LICENSE|metadata\.json|stylesheet\.css|schemas\/(org\.gnome\.shell\.extensions\.one-bar\.gschema\.xml|gschemas\.compiled))$/.test(f) ||
             /^tests\/|\.test\.js$/.test(f));
@@ -86,7 +87,7 @@ export const run = harness(async () => {
         const out = `${tmp}/with space/not yet/there`;
         await execute(['bash', '-c', 'cd / && bash "$1/pack.sh" "$2"', 'x', copy, out]);
         const reference = await names(`${out}/${zip}`);
-        ok(reference.includes('LICENSE') && reference.includes('widgets.js') && reference.includes('color-picker.js'), `${reference}`);
+        ok(reference.includes('LICENSE') && reference.includes('shell/actors.js') && reference.includes('picker/color-picker.js'), `${reference}`);
         // The same from the repository itself, with a relative output directory.
         await execute(['bash', '-c', 'cd "$1" && bash ./pack.sh ../rel-out', 'x', copy]);
         eq(await names(`${tmp}/rel-out/${zip}`), reference, 'same contents from the repository with a relative directory');
@@ -114,7 +115,7 @@ export const run = harness(async () => {
         for (const file of filesIn(dir).filter(f => f.endsWith('.js'))) {
             const lines = read(dir.get_child(file).get_path()).split('\n');
             ok(lines.slice(0, 3).some(l => l === '// SPDX-License-Identifier: GPL-3.0-or-later'), `${file} has an SPDX line`);
-            ok(lines.every(l => l.length <= 200), `${file} has no line over 200 characters`);
+            ok(lines.every(l => l.length <= 120), `${file} has no line over 120 characters`);
             if (file.endsWith('color-picker.js'))
                 eq(lines[0], '#!@GJS@ -m');
         }

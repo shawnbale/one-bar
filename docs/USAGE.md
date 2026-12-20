@@ -37,7 +37,7 @@ accessibility text-scaling factor is not followed.
 ## Colors
 
 - "Panel color" and "Font/system icons color" open GTK's own color picker. It is a small `gjs` helper
-  (`color-picker.js`) and needs `gjs` with GTK 4 and libadwaita on the PATH. Panel color offers transparency.
+  (`picker/color-picker.js`) and needs `gjs` with GTK 4 and libadwaita on the PATH. Panel color offers transparency.
 - The panel color is the bar's background. The font/system icons color reaches the clock, the quick-settings, tray and
   third-party symbolic icons, the power glyph, Show Apps, the unread dot, and the workspace and running-app dots.
   App icons, popups and menus keep their own colors.

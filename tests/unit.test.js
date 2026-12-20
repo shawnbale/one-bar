@@ -6,8 +6,10 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {DashItemContainer} from 'resource:///org/gnome/shell/ui/dash.js';
 
-import {harness, closeMenu, test, ok, eq, near, fresh, disable, inst, settings, ext, sleep, move, click, centre,
-    widgets, side, addFake, liveHandlers, rect} from './lib.js';
+import {
+    harness, closeMenu, test, ok, eq, near, fresh, disable, settings, ext, sleep, move, click, centre, widgets, side, addFake,
+    liveHandlers, rect, ourDash, overflowTray, clockBubble, edgeDir, setEdgeDir, barSide, placeLabel
+} from './lib.js';
 
 const P = () => Main.panel;
 const rbox = () => P()._rightBox;
@@ -190,21 +192,21 @@ export const run = harness(async () => {
         await fresh();
         for (const [pos, s] of Object.entries(SIDES)) {
             settings().set_string('position', pos);
-            eq(inst()._side, s, pos);
-            eq(inst()._edgeDir.map(Math.abs).reduce((x, y) => x + y), 1, `${pos} unit vector`);
+            eq(barSide(), s, pos);
+            eq(edgeDir().map(Math.abs).reduce((x, y) => x + y), 1, `${pos} unit vector`);
         }
     });
-    await test('_placeLabel: label sits on the inside for every edge and is clamped to the stage', async () => {
-        const E = await fresh();
-        const label = E._dash._showAppsIcon.label;   // a real, themed dash label
+    await test('placeLabel: label sits on the inside for every edge and is clamped to the stage', async () => {
+        await fresh();
+        const label = ourDash()._showAppsIcon.label;   // a real, themed dash label
         label.set_text('Tooltip');
         label.show();
         const gap = label.get_theme_node().get_length('-y-offset');
         const item = (x, y, w, h) => ({label, get_transformed_position: () => [x, y], get_transformed_size: () => [w, h]});
         for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-            E._edgeDir = [dx, dy];
+            setEdgeDir([dx, dy]);
             const [x, y, w, h] = [800, 500, 44, 44];
-            E._placeLabel(item(x, y, w, h));
+            placeLabel(item(x, y, w, h));
             const [lw, lh] = [label.width, label.height];
             if (dy)
                 near(label.y, dy > 0 ? y - lh - gap : y + h + gap, 0.5, `${dx},${dy} offset`);
@@ -215,10 +217,10 @@ export const run = harness(async () => {
             if (dx)
                 near(label.y, y + (h - lh) / 2, 0.5, `${dx},${dy} centred`);
         }
-        E._edgeDir = [0, 1];
-        E._placeLabel(item(-500, 2000, 44, 44));
+        setEdgeDir([0, 1]);
+        placeLabel(item(-500, 2000, 44, 44));
         ok(label.x >= 0 && label.y <= global.stage.height - label.height, 'clamped low');
-        E._placeLabel(item(5000, -900, 44, 44));
+        placeLabel(item(5000, -900, 44, 44));
         ok(label.x <= global.stage.width - label.width && label.y >= 0, 'clamped high');
         label.hide();
         // A label shown, moved and hidden by hand is destroyed (by the next disable) only after a frame: destroyed in the
@@ -227,7 +229,8 @@ export const run = harness(async () => {
     });
     await test('an open tray popup or clock bubble does not stay behind when the bar gets thicker', async () => {
         addFake();
-        const E = await fresh({position: 'bottom'}), btn = E._tray._button, clock = P().statusArea.dateMenu;
+        await fresh({position: 'bottom'});
+        const btn = overflowTray()._button, clock = P().statusArea.dateMenu;
         await sleep(300);
         // Open, or else just above its source (popup bottom within the gap above the source's top).
         const clear = (popup, source) => {
@@ -236,25 +239,24 @@ export const run = harness(async () => {
         };
         await click(...centre(btn));
         await sleep(500);
-        ok(E._tray.isOpen, 'tray open');
+        ok(overflowTray().isOpen, 'tray open');
         settings().set_int('thickness', 96);
         await sleep(500);
-        eq(clear(E._tray._popup, btn), true, 'tray popup');
+        eq(clear(overflowTray()._popup, btn), true, 'tray popup');
         await move(...centre(clock), 2500);   // the bubble shows after 1.5 s of hover
-        ok(E._bubble._popup.visible, 'bubble open');
+        ok(clockBubble()._popup.visible, 'bubble open');
         settings().set_int('thickness', 48);
         await sleep(500);
-        eq(clear(E._bubble._popup, clock), true, 'clock bubble');
+        eq(clear(clockBubble()._popup, clock), true, 'clock bubble');
     });
-    await test('injected wrappers survive _dash being null', async () => {
-        const E = await fresh(), dash = E._dash;
+    await test('injected wrappers call through for items that are not ours', async () => {
+        await fresh();
         const container = new DashItemContainer();   // not ours: the wrapper must just call through
         container.setChild(new St.Button({label: 'x'}));
         container.setLabelText('x');
         Main.uiGroup.add_child(container);
         container.show(false);
         await sleep(100);   // allocated before showLabel() places the label from its position (else a NaN allocation)
-        E._dash = null;
         try {
             container.showLabel();
             container.hideLabel();
@@ -264,7 +266,6 @@ export const run = harness(async () => {
             closeMenu(icon._menu);
             await sleep(300);   // the label's hide animation ends before the container (and its label) is destroyed
         } finally {
-            E._dash = dash;
             container.destroy();
         }
         await disable();

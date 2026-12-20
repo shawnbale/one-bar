@@ -9,9 +9,12 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
-import {W, H, harness, closeMenu, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
-    barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale, near, eq, disable, settings,
-    look, addIndicators, timeInk, showClockText, interfaceSettings, clientWindow} from './lib.js';
+import {
+    W, H, harness, closeMenu, test, ok, fresh, sleep, move, click, rclick, parkPointer, centre, screenshot, addFake,
+    barBackground, setFavorites, defer, POSITIONS, positionRow, rect, dashIcons, uiScale, near, eq, disable, settings, look,
+    addIndicators, timeInk, showClockText, interfaceSettings, clientWindow, barActor, ourDash, barMenu, overflowTray,
+    clockBubble, barSide, logicalThickness
+} from './lib.js';
 
 const writeJson = (name, m) => Gio.File.new_for_path(`${GLib.getenv('ONEBAR_SHOTS')}/${name}.json`)
     .replace_contents(JSON.stringify(m, null, 1), null, false, Gio.FileCreateFlags.NONE, null);
@@ -26,11 +29,11 @@ async function pixels(name) {
 // The app icons' shadow on a white bar, found by comparing the picture with one without it: nothing of it is outside the bar, and the
 // outermost pixel lines of the dash, which clips its icons, hold only the blur's faint tail (a cut-off shadow would be dark there).
 async function shadowIsWhole(pos, t) {
-    const E = await fresh({position: pos, thickness: t, 'panel-color': 'rgb(255,255,255)'});
+    await fresh({position: pos, thickness: t, 'panel-color': 'rgb(255,255,255)'});
     await parkPointer(500);
     const icons = dashIcons().map(a => a.icon.icon);   // (only now: an icon is made anew when its size changes)
     const box = a => (([x, y, w, h]) => [Math.floor(x), Math.floor(y), Math.ceil(x + w) - 1, Math.ceil(y + h) - 1])(rect(a));
-    const bar = box(E._bar), dash = box(E._dash);   // (before the styles below, which unsettle the dash's size for a moment)
+    const bar = box(barActor()), dash = box(ourDash());   // (before the styles below, which unsettle the dash's size for a moment)
     const lit = await pixels(`icons-edge-${pos}-${t}`);
     icons.forEach(i => i.set_style('icon-shadow: none;'));
     await sleep(300);
@@ -52,18 +55,18 @@ const THICKNESSES = [32, 48, 128];
 const rounded = a => (a?.mapped ? rect(a).map(v => Math.round(v * 10) / 10) : null);
 // A screenshot plus <name>.json: the rectangles (x, y, w, h in px) of the bar's parts and of the open popups.
 async function shotWithGeometry(name, E, extra = {}) {
-    const P = Main.panel.statusArea, icons = dashIcons(), clip = rect(E._dash);
+    const P = Main.panel.statusArea, icons = dashIcons(), clip = rect(ourDash());
     const inside = a => {   // an icon is fully visible when it lies inside the dash's own rectangle
         const [x, y, w, h] = rect(a);
         return x >= clip[0] - 0.5 && y >= clip[1] - 0.5 && x + w <= clip[0] + clip[2] + 0.5 && y + h <= clip[1] + clip[3] + 0.5;
     };
     const text = P.dateMenu._clockDisplay.clutter_text;
     const m = {
-        shell: PACKAGE_VERSION, iconTheme: St.Settings.get().gtk_icon_theme, scale: uiScale(), position: E._side, thickness: E._thickness(),
-        bar: rounded(E._bar), dash: rounded(E._dash), box: rounded(E._dash._box), showApps: rounded(E._dash._showAppsIcon), iconSize: E._dash.iconSize,
+        shell: PACKAGE_VERSION, iconTheme: St.Settings.get().gtk_icon_theme, scale: uiScale(), position: barSide(), thickness: logicalThickness(),
+        bar: rounded(barActor()), dash: rounded(ourDash()), box: rounded(ourDash()._box), showApps: rounded(ourDash()._showAppsIcon), iconSize: ourDash().iconSize,
         icons: icons.length, iconsInside: icons.filter(inside).length, firstIcon: rounded(icons[0]), lastIcon: rounded(icons.at(-1)),
         activities: rounded(P.activities.container), clock: rounded(P.dateMenu.container), clockText: rounded(P.dateMenu._clockDisplay),
-        clockLines: text.get_layout().get_line_count(), clockString: text.text, trayArrow: rounded(E._tray?._button),
+        clockLines: text.get_layout().get_line_count(), clockString: text.text, trayArrow: rounded(overflowTray()?._button),
         quickSettings: rounded(P.quickSettings.container), indicators: rounded(P.quickSettings._indicators),
         indicatorIcons: P.quickSettings._indicators.get_children().filter(c => c.visible).map(c => rounded(c)),
         ...extra,
@@ -100,22 +103,22 @@ export const run = harness(async () => {
             const f = addFake(), E = await fresh({position: pos});
             await sleep(500);
             await rclick(...barBackground());
-            positionRow(E).menu.open();
+            positionRow().menu.open();
             await sleep(600);
-            await shotWithGeometry(`menu-${pos}`, E, {menu: rounded(E._menu.actor), menuOpen: E._menu.isOpen, arrowSide: E._menu.actor._arrowSide,
-                menuItems: E._menu._getMenuItems().filter(i => i.mapped).map(i => [i.label?.text ?? null, rounded(i)])});
-            closeMenu(E._menu);
+            await shotWithGeometry(`menu-${pos}`, E, {menu: rounded(barMenu().actor), menuOpen: barMenu().isOpen, arrowSide: barMenu().actor._arrowSide,
+                menuItems: barMenu()._getMenuItems().filter(i => i.mapped).map(i => [i.label?.text ?? null, rounded(i)])});
+            closeMenu(barMenu());
             await parkPointer();
-            await click(...centre(E._tray._button));
+            await click(...centre(overflowTray()._button));
             await sleep(700);
-            await shotWithGeometry(`tray-${pos}`, E, {tray: rounded(E._tray._popup), trayOpen: E._tray.isOpen, trayContent: rounded(E._tray._content),
+            await shotWithGeometry(`tray-${pos}`, E, {tray: rounded(overflowTray()._popup), trayOpen: overflowTray().isOpen, trayContent: rounded(overflowTray()._content),
                 fake: rounded(f.container)});
-            await click(...centre(E._tray._button));
+            await click(...centre(overflowTray()._button));
             await parkPointer();
             await sleep(300);
             await move(...centre(Main.panel.statusArea.dateMenu), 2700);
-            await shotWithGeometry(`bubble-${pos}`, E, {bubble: rounded(E._bubble._popup), bubbleVisible: E._bubble._popup.visible,
-                bubbleLabel: rounded(E._bubble._label)});
+            await shotWithGeometry(`bubble-${pos}`, E, {bubble: rounded(clockBubble()._popup), bubbleVisible: clockBubble()._popup.visible,
+                bubbleLabel: rounded(clockBubble()._label)});
             await parkPointer();
             await sleep(300);
             await rclick(...centre(dashIcons()[0]));
@@ -126,13 +129,13 @@ export const run = harness(async () => {
         }
     });
     await test('screenshots: overview and app grid with the bar, 30 favourites vertical and horizontal', async () => {
-        const E = await fresh();
+        await fresh();
         Main.overview.show();
         await sleep(1200);
         await shot('overview-bottom');
         Main.overview.hide();
         await sleep(800);
-        await click(...centre(E._dash.showAppsButton));
+        await click(...centre(ourDash().showAppsButton));
         await sleep(1500);
         await shot('app-grid-bottom');
         Main.overview.hide();
@@ -212,7 +215,7 @@ export const run = harness(async () => {
                 await showClockText(label, dm._clock.clock, 'Nov 27\u20027:05 PM');   // (the stock binding's next tick)
                 const line = timeInk(label, '7:05'), lineW = label.clutter_text.width;
                 near(line[0] + line[1] / 2, lineW / 2, 1.5, `${pos} ${t}: the time line is centred on its ink`);
-                const [bx, , bw] = rect(E._bar), [lx, , lw] = rect(label);
+                const [bx, , bw] = rect(barActor()), [lx, , lw] = rect(label);
                 near(lx + lw / 2, bx + bw / 2, 2, `${pos} ${t}: the clock label is centred across the bar`);
                 await shotWithGeometry(`refine-clock-${pos}-${t}`, E, {timeLine: line, clockLabelWidth: lineW});
             }
@@ -223,7 +226,7 @@ export const run = harness(async () => {
             for (const pos of ['left', 'right']) {
                 const E = await fresh({position: pos, thickness: t, 'overflow-tray': false});
                 await sleep(400);
-                const [bx, , bw] = rect(E._bar), fake = {};
+                const [bx, , bw] = rect(barActor()), fake = {};
                 for (const [name, icon] of Object.entries(icons)) {
                     const r = rect(icon);
                     fake[name] = rounded(icon);
@@ -245,15 +248,15 @@ export const run = harness(async () => {
             Main.overview.hide();
             await sleep(1200);
             const E = await fresh({position: 'left', thickness: 48}), extra = {scheme, stockLook: stock, stockOverviewLook: stockOverview};
-            await shotWithGeometry(`refine-style-${key}`, E, {...extra, barLook: look(E._bar), overviewVisible: Main.overview.visible});
-            eq(look(E._bar), stock, `${scheme}: the bar's look equals the stock panel's`);
+            await shotWithGeometry(`refine-style-${key}`, E, {...extra, barLook: look(barActor()), overviewVisible: Main.overview.visible});
+            eq(look(barActor()), stock, `${scheme}: the bar's look equals the stock panel's`);
             Main.overview.show();
             await sleep(1200);
-            await shotWithGeometry(`refine-overview-${key}`, E, {...extra, barLook: look(E._bar), overviewVisible: Main.overview.visible});
-            eq(look(E._bar), stockOverview, `${scheme}: in the overview too`);
+            await shotWithGeometry(`refine-overview-${key}`, E, {...extra, barLook: look(barActor()), overviewVisible: Main.overview.visible});
+            eq(look(barActor()), stockOverview, `${scheme}: in the overview too`);
             Main.overview.hide();
             await sleep(1200);
-            eq(look(E._bar), stock, `${scheme}: and back`);
+            eq(look(barActor()), stock, `${scheme}: and back`);
             seen[key] = {stock, stockOverview};
         }
         ok(JSON.stringify(seen.light.stock.bg) !== JSON.stringify(seen.dark.stock.bg), 'the light and the dark style differ in the panel background');

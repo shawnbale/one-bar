@@ -36,7 +36,9 @@ Shell's version.
 - `package.test.js` checks what extensions.gnome.org checks in an upload: the metadata, the licence, the contents of
   the zip that `pack.sh` makes, and what `disable()` leaves behind.
 - `tests/run.sh screenshots` also writes screenshots of every layout.
-- `lib.js` is the harness: settings presets, fake indicators, state snapshots and leak tracking.
+- `lib.js` is the harness: settings presets, fake indicators, state snapshots and leak tracking. It also holds the helpers
+  that reach the running extension's parts (`bar()`, `barActor()`, `ourDash()`, `barMenu()`, `overflowTray()`, ...): a
+  test never reads a private field of the extension directly, so a part that moves is changed in one place.
 
 Tests that need something the machine lacks print `SKIP` with the reason. Without the Yaru icon theme (Fedora) the
 Yaru battery-glyph test is skipped, and without Ubuntu Dock (no ubuntu session mode) the Ubuntu Dock tests of

@@ -8,8 +8,9 @@ disagrees with the code or those documents, they win.
 one-bar merges the top panel and the dock into a single bar that can sit on any screen edge (top, bottom, left,
 right). Nothing else.
 
-**Prime directive: fewest lines of code (excluding comments) while staying easy to read and audit.** Every line must
-earn its place. Reuse GNOME Shell's own widgets (`Main.panel`'s boxes and indicators, `Dash`, `PopupMenu`, `Slider`,
+**Prime directive: readable and auditable first, then short.** A reviewer reads every module in one sitting: one
+statement per line, good names, short functions, modules under about 250 lines, lines under 120 characters. Every
+line must earn its place. Reuse GNOME Shell's own widgets (`Main.panel`'s boxes and indicators, `Dash`, `PopupMenu`, `Slider`,
 `BoxPointer`, symbolic icons) and the theme. No preferences window and no `prefs.js`: settings live in the bar's
 right-click menu.
 
@@ -21,9 +22,18 @@ right-click menu.
 |---|---|
 | `metadata.json` | uuid `one-bar@shawnbale.github.io`, `shell-version: ["50", "51"]`, `settings-schema: "org.gnome.shell.extensions.one-bar"` |
 | `schemas/org.gnome.shell.extensions.one-bar.gschema.xml` | the keys below; compile with `glib-compile-schemas schemas/`, again after every update |
-| `extension.js` | lifecycle and the bar itself |
-| `widgets.js` | `OverflowTray`, `ClockBubble`, `reparent` |
-| `color-picker.js` | GTK's color dialog, run as a separate `gjs` process |
+| `extension.js` | the entry point: `enable()` makes the `Bar`, `disable()` destroys it |
+| `shell/bar.js` | `Bar`: the bar actor, the order of construction and undo, `apply()` of the settings |
+| `shell/undoStack.js` | `UndoStack`: every change with its undo, run in reverse |
+| `shell/placement.js` | `Placement` and `Thickness`: the state the other modules read |
+| `shell/dash.js`, `shell/dashPatches.js` | our Dash with Show Apps and labels, the overview dash hider, the patches of the stock dash classes |
+| `shell/settingsMenu.js`, `shell/edgeResize.js` | the right-click menu; the thickness drag |
+| `shell/autoHide.js` | sliding out and in, holds, privacy indicators |
+| `shell/colors.js`, `shell/clock.js` | colors and font size; the clock in a vertical bar |
+| `shell/statusAreaTweaks.js`, `shell/quickSettingsTweaks.js` | popup sides, centred indicators; the power icon, the battery |
+| `shell/overflowTray.js`, `shell/clockBubble.js` | the two optional widgets |
+| `shell/colorPicker.js`, `picker/color-picker.js` | the color dialog: the helper process's owner, and the script it runs |
+| `shell/actors.js` | `reparent`, `makePopup`, `uiScale` |
 | `stylesheet.css` | only what the theme does not already do |
 | `tests/` | the suite, its runner (`run.sh`) and the GNOME 51 VMs (`vm.sh`); see docs/TESTING.md |
 | `pack.sh` | builds the zip for extensions.gnome.org (`pack.sh [OUT_DIR]`); see docs/INSTALL.md |
@@ -119,11 +129,11 @@ Every setting applies live. (`thickness` is the "Icon size" in the menu, `monito
   recording and sharing buttons keep the theme's background, with a light text (`#fafafb`).
 * The theme's white hover and focus highlight of the panel buttons is not adapted: it hardly shows on a light panel color,
   nor do the orange privacy indicators on an orange one.
-* **How**: `_paint()` writes an inline `color` and `background-color` on the bar, as `rgba()` (St drops 8-digit hex), and
+* **How**: `Colors.paint()` writes an inline `color` and `background-color` on the bar, as `rgba()` (St drops 8-digit hex), and
   a style class that makes the buttons inherit the color. The workspace and running dots are backgrounds, so each gets an
   inline style in front of its own, taken out again without touching the rest. With no font color only the running dots get one, the
   clock's theme color, read after the bar's own style is written and again when the theme changes (`_apply()`).
-* **Picker**: GTK cannot run inside the Shell, so a color item starts `gjs -m color-picker.js`, which shows
+* **Picker**: GTK cannot run inside the Shell, so a color item starts `gjs -m picker/color-picker.js`, which shows
   `Gtk.ColorDialog` and prints the chosen color. It starts from the chosen color, else the theme's (as it is outside the overview). One runs at a time:
   a second choice and `disable()` kill it, and a result that comes after either is dropped. Cancelling changes nothing.
   GTK draws it with the CPU (`GSK_RENDERER=cairo`, unless the environment sets another): loading the GPU drivers took most of the
@@ -137,7 +147,7 @@ bar is clipped to that sliver so it never paints on a neighbouring monitor. The 
 on it, a privacy indicator is visible, a panel menu is open, key focus is inside it, `Main.modalCount > 0`, the
 overflow tray is open, or an edge drag is running. Privacy indicators must never be hidden by auto-hide.
 
-## `widgets.js`
+## The optional widgets (`shell/overflowTray.js`, `shell/clockBubble.js`)
 
 ```js
 new OverflowTray().build(side)   // side: St.Side of the screen edge the bar is on; returns the object
@@ -145,10 +155,9 @@ new OverflowTray().build(side)   // side: St.Side of the screen edge the bar is 
     .isOpen                      // true while the popup is shown
     .destroy()                   // put every indicator back in order and remove the button; returns undefined
 new ClockBubble().build(side)    // the same without isOpen
-reparent(actor, parent, index = -1)   // move actor to parent (default: append), detaching it first
 ```
 
-`extension.js` creates and destroys both as their settings toggle. `destroy()` also works after a `build()` that threw
+`shell/bar.js` creates and destroys both as their settings toggle. `destroy()` also works after a `build()` that threw
 halfway. Both are plain JS classes.
 
 * **OverflowTray**: an arrow button just before quick settings, hidden while the tray is empty. It toggles a non-modal
@@ -162,7 +171,8 @@ halfway. Both are plain JS classes.
 
 ## Lifecycle rules
 
-* Every change in `enable()` is a `_do(change, undo)` or `_on(object, signals…)` pair. The undo is registered before
+* Every change in `enable()` is an `UndoStack` `do(change, undo)` or `on(object, signals…)` pair. Each module that
+  changes the Shell keeps its own stack and undoes itself in `destroy()`; the `Bar` destroys them in reverse order. The undo is registered before
   its change runs, so every undo copes with a change that never ran or stopped halfway.
 * `disable()` is synchronous: it runs the undos in reverse order, logs one that throws and carries on. A throw in
   `enable()` runs the same rollback. Afterwards the shell looks and behaves exactly as before, any number of times

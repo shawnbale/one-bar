@@ -74,7 +74,7 @@ run_one() {   # run_one file
 #   "Received property Actions with type aa{sv}": Debian testing, about 80 s after the shells start, in every running shell at the same
 #   instant; also in three stock shells on a VM without One Bar. No JS stack. Probably power-profiles-daemon (its activation times out first).
 #   These are raised by stock code (resource:///org/gnome/shell/ui, Gvc), never from our files (the filter still reports a record
-#   whose innermost frame is in extension.js or widgets.js).
+#   whose innermost frame is in a .js file of the extension).
 NOISE='AT-SPI: Error retrieving accessibility bus address|MalcontentTimer1[.]Child[.]Error[.]Busy|ubuntu-dock|dashtodock|DockDash|Gjs_ui_appDisplay_FolderIcon|is not part of the IconGrid|property "children", (this[.]_pages[[]pageIndex[]]|page) is undefined|firstIcon[.]icon|NM[.]Object::client|transient scope|PipeWire|libmutter|Source ID [0-9]+ was not found|Could not load a pixbuf from icon theme|Gvc-WARNING [*][*]: [0-9:.]+: Failed to connect context: Connection refused|The name org[.]gnome[.]Shell[.]CalendarServer was not provided by any [.]service files|Received property Actions with type aa[{]sv[}] does not match expected type as in the expected interface'
 # Ubuntu Dock prints these for its own widgets at an ubuntu-mode startup, with or without One Bar (login.test.js only).
 NOISE_LOGIN='st_widget_get_theme_node called on the widget'
@@ -107,7 +107,7 @@ every_problem() { local l; for l in "$1" "$1".try*; do [ -e "$l" ] && problems "
 
 # The filter's self-test: noise from stock code passes, the same message raised in our files does not.
 self_test() {
-  local d E=file:///x/one-bar@shawnbale.github.io/extension.js W=file:///x/one-bar@shawnbale.github.io/widgets.js
+  local d E=file:///x/one-bar@shawnbale.github.io/extension.js W=file:///x/one-bar@shawnbale.github.io/shell/clockBubble.js
   local M=file:///x/one-bar@shawnbale.github.io/ui/panel/bar.js
   d=$(mktemp -d -p "$BASE" onebar-selftest.XXXXXX)
   local H='(gnome-shell:1): Gjs-CRITICAL **: 12:00:00.000: JS ERROR: TypeError: firstIcon.icon is null'

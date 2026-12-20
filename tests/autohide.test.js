@@ -1,22 +1,25 @@
 // Auto-hide: slide, hover, hold-offs (menus, tray, drag), privacy indicators, position changes.
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, closeMenu, test, ok, eq, near, defer, fresh, inst, settings, sleep, move, click, rclick, parkPointer,
-    centre, rect, workArea, expected, sliver, visiblePx, barBackground, addFake, panel, POSITIONS, uiScale, W, H,
-    disable, trackSources, liveSources} from './lib.js';
+import {
+    harness, closeMenu, test, ok, eq, near, defer, fresh, settings, sleep, move, click, rclick, parkPointer, centre, rect,
+    workArea, expected, sliver, visiblePx, barBackground, addFake, panel, POSITIONS, uiScale, W, H, disable, trackSources,
+    liveSources, barActor, barMenu, overflowTray, slidOut, edgeDir
+} from './lib.js';
 
 export const run = harness(async () => {
     await test('auto-hide: slides out leaving a 1 px sliver, frees the struts, comes back on hover and when off', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos}), t = 48 * uiScale();
+            await fresh({position: pos});
+            const t = 48 * uiScale();
             eq(workArea(), expected(pos, 48).wa, `struts reserved ${pos}`);
             settings().set_boolean('auto-hide', true);
             await sleep(1200);
             eq(visiblePx(pos), 1, `only a 1 px sliver left ${pos}`);
             eq(workArea(), [0, 0, W, H], `no struts while hidden ${pos}`);
-            const [dx, dy] = E._edgeDir;
-            near(E._bar.translation_x, dx * (t - 1), 0.5, `translation x ${pos}`);
-            near(E._bar.translation_y, dy * (t - 1), 0.5, `translation y ${pos}`);
+            const [dx, dy] = edgeDir();
+            near(barActor().translation_x, dx * (t - 1), 0.5, `translation x ${pos}`);
+            near(barActor().translation_y, dy * (t - 1), 0.5, `translation y ${pos}`);
             await move(...sliver(pos), 400);
             eq(visiblePx(pos), t, `shown on hover ${pos}`);
             await parkPointer();
@@ -30,16 +33,17 @@ export const run = harness(async () => {
     });
     await test('auto-hide already on when the extension is enabled hides the bar', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos, 'auto-hide': true});
+            await fresh({position: pos, 'auto-hide': true});
             await sleep(900);
-            ok(E._slidOut, `slid out ${pos}`);
+            ok(slidOut(), `slid out ${pos}`);
             eq(visiblePx(pos), 1, `sliver only ${pos}`);
             eq(workArea(), [0, 0, W, H], `no struts ${pos}`);
         }
     });
     await test('auto-hide: stays while a menu or the tray popup is open, hides after they close', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos, 'auto-hide': true}), t = 48 * uiScale(), f = addFake();
+            await fresh({position: pos, 'auto-hide': true});
+            const t = 48 * uiScale(), f = addFake();
             await sleep(1200);
             await move(...sliver(pos), 400);
             panel().statusArea.quickSettings.menu.open();
@@ -52,12 +56,12 @@ export const run = harness(async () => {
             await sleep(1500);
             eq(visiblePx(pos), 1, `hides after the menu closes ${pos}`);
             await move(...sliver(pos), 400);
-            E._tray._toggle();
+            overflowTray()._toggle();
             await sleep(300);
             await parkPointer();
             await sleep(1600);
             eq(visiblePx(pos), t, `stays while the tray is open ${pos}`);
-            E._tray._toggle();
+            overflowTray()._toggle();
             await sleep(1500);
             eq(visiblePx(pos), 1, `hides after the tray closes ${pos}`);
             f.destroy();
@@ -65,24 +69,25 @@ export const run = harness(async () => {
     });
     await test('auto-hide: right-click menu on the revealed bar keeps it shown', async () => {
         for (const pos of POSITIONS) {
-            const E = await fresh({position: pos, 'auto-hide': true});
+            await fresh({position: pos, 'auto-hide': true});
             await sleep(900);
             await move(...sliver(pos), 400);
             await rclick(...barBackground());
             await sleep(300);
-            ok(E._menu.isOpen, `menu open ${pos}`);
+            ok(barMenu().isOpen, `menu open ${pos}`);
             await parkPointer();
             await sleep(1500);
-            ok(!E._slidOut, `stays while our menu is open ${pos}`);
-            closeMenu(E._menu);
+            ok(!slidOut(), `stays while our menu is open ${pos}`);
+            closeMenu(barMenu());
             await sleep(1200);
-            ok(E._slidOut, `hides after it closes ${pos}`);
+            ok(slidOut(), `hides after it closes ${pos}`);
         }
     });
     await test('auto-hide: a visible privacy indicator keeps the bar shown until it goes away', async () => {
-        const E = await fresh({'auto-hide': true}), camera = panel().statusArea.quickSettings._camera;
+        await fresh({'auto-hide': true});
+        const camera = panel().statusArea.quickSettings._camera;
         await sleep(900);
-        ok(E._slidOut, 'hidden to start with');
+        ok(slidOut(), 'hidden to start with');
         camera.show();
         defer(() => camera.hide());
         await sleep(500);
@@ -99,35 +104,35 @@ export const run = harness(async () => {
         eq(visiblePx('bottom'), 48, 'screen-recording indicator too');
     });
     await test('position change closes the context menu and never slides diagonally while hidden', async () => {
-        const E = await fresh();
+        await fresh();
         await rclick(...barBackground());
         await sleep(300);
-        ok(E._menu.isOpen);
+        ok(barMenu().isOpen);
         settings().set_string('position', 'top');
         await sleep(100);
-        ok(!E._menu.isOpen, 'menu closed by the position change');
+        ok(!barMenu().isOpen, 'menu closed by the position change');
         await fresh({'auto-hide': true});
         await sleep(900);
-        near(inst()._bar.translation_y, 47, 0.5, 'hidden at the bottom');
+        near(barActor().translation_y, 47, 0.5, 'hidden at the bottom');
         settings().set_string('position', 'left');
         for (let i = 0; i < 12; i++) {
             await sleep(25);
-            const b = inst()._bar;
+            const b = barActor();
             ok(b.translation_x === 0 || b.translation_y === 0, `no diagonal slide (${b.translation_x}, ${b.translation_y})`);
         }
-        near(inst()._bar.translation_x, -47, 0.5, 'hidden at the left');
-        eq(inst()._bar.translation_y, 0);
+        near(barActor().translation_x, -47, 0.5, 'hidden at the left');
+        eq(barActor().translation_y, 0);
     });
     await test('a key-focus change while hidden, then a settings change, keeps the bar hidden', async () => {
         for (const pos of ['bottom', 'left']) {
-            const E = await fresh({position: pos, 'auto-hide': true});
+            await fresh({position: pos, 'auto-hide': true});
             await sleep(1200);
-            ok(E._slidOut && visiblePx(pos) === 1, `hidden to start with ${pos}`);
+            ok(slidOut() && visiblePx(pos) === 1, `hidden to start with ${pos}`);
             global.stage.set_key_focus(Main.uiGroup);   // what a window switch does
             global.stage.set_key_focus(null);
             await sleep(50);
-            ok(E._slidOut, `still marked hidden after the focus change ${pos}`);
-            E._settings.set_int('thickness', 49);   // any setting change runs _apply()
+            ok(slidOut(), `still marked hidden after the focus change ${pos}`);
+            settings().set_int('thickness', 49);   // any setting change runs _apply()
             for (let i = 0; i < 12; i++) {
                 await sleep(40);
                 ok(visiblePx(pos) <= 2, `no flash on-screen ${pos}: ${visiblePx(pos)} px visible`);
@@ -140,11 +145,12 @@ export const run = harness(async () => {
         await fresh({'auto-hide': true});
         await disable();
         await sleep(1000);
-        const base = liveSources().length, E = await fresh({'auto-hide': true});
+        const base = liveSources().length;
+        await fresh({'auto-hide': true});
         await sleep(300);
-        E._tray._button.grab_key_focus();
+        overflowTray()._button.grab_key_focus();
         await sleep(100);
-        ok(E._bar.contains(global.stage.key_focus), 'the tray button holds key focus');
+        ok(barActor().contains(global.stage.key_focus), 'the tray button holds key focus');
         await disable();
         eq(liveSources().length, base, `no source armed by disable() itself: ${liveSources()}`);
         await sleep(800);

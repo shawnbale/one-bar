@@ -161,7 +161,39 @@ export const inst = () => ext().stateObj;
 export const panel = () => Main.panel;
 export const monitor = () => Main.layoutManager.primaryMonitor;
 export const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
-export const widgets = () => import(ext().dir.get_child('widgets.js').get_uri());
+const module = file => import(ext().dir.get_child(file).get_uri());
+// Replaces UndoStack.prototype.do (every undoable change of enable() goes through it, or through on()) by
+// `fn(register, change, undo)`: `register(change, undo)` does what the stock method does. Returns the function that puts it back.
+export async function patchUndoDo(fn) {
+    const {UndoStack} = await module('shell/undoStack.js'), real = UndoStack.prototype.do;
+    UndoStack.prototype.do = function (change, undo) {
+        return fn((c, u) => real.call(this, c, u), change, undo);
+    };
+    return () => (UndoStack.prototype.do = real);
+}
+// The errors of undos that fail from now on, until the test ends (not logged: run.sh fails on a logged error).
+export async function undoErrors() {
+    const {UndoStack} = await module('shell/undoStack.js'), real = UndoStack.report, errors = [];
+    UndoStack.report = e => errors.push(String(e));
+    defer(() => (UndoStack.report = real));
+    return errors;
+}
+// The `step`-th undoable change counted from now (1-based) throws 'injected': before its change runs (its undo is registered
+// first, as always), or right after it with `after`. Returns the function that stops it.
+export function failDoAt(step, after = false) {
+    let n = 0;
+    return patchUndoDo((register, change, undo) => {
+        if (++n !== step)
+            return register(change, undo);
+        if (after)
+            register(change, undo);
+        else
+            register(() => {}, undo);
+        throw new Error('injected');
+    });
+}
+// The classes of the optional widgets: {OverflowTray, ClockBubble}.
+export const widgets = async () => ({...await module('shell/overflowTray.js'), ...await module('shell/clockBubble.js')});
 export const side = n => St.Side[n.toUpperCase()];
 
 export async function enable() {
@@ -262,7 +294,46 @@ export async function clearOfTick(seconds) {
     left < seconds && await sleep((left + 1) * 1000);
 }
 // Live settings object of the running extension.
-export const settings = () => inst()._settings;
+export const settings = () => bar()._settings;
+
+// ---------------------------------------------------------------- the parts of the running extension
+// The Bar (shell/bar.js) holds them all.
+export const bar = () => inst()._bar;
+// Tests reach the extension's parts only through these, so a part that moves to another module is changed here once.
+export const barActor = () => bar()?.actor;
+export const ourDash = () => bar()?._ownDash?.actor;   // (null after disable())
+export const barMenu = () => bar()._settingsMenu.popup;
+export const overflowTray = () => bar()._tray;
+export const clockBubble = () => bar()._bubble;
+export const dragCover = () => bar()._edgeResize._dragCover;
+export const slidOut = () => bar()._autoHide.isSlidOut;
+export const placement = () => bar()._placement;
+export const edgeDir = () => placement().edgeDir;
+export const setEdgeDir = dir => (placement().edgeDir = dir);
+export const barSide = () => placement().side;
+export const appliedVertical = () => placement().isVertical;
+export const logicalThickness = () => bar()._thickness.logical;
+export const liveThickness = () => (bar()._thickness.isLive ? bar()._thickness.logical : null);
+// Sets the live thickness, which applies it at once, as the drag and the slider do; null ends the drag (storing its value).
+export function setLiveThickness(t) {
+    if (t === null)
+        bar()._thickness.commit();
+    else
+        bar()._thickness.setLive(t);
+}
+export const applySettings = () => bar()._apply();
+export const paintBar = () => bar()._colors.paint();
+export const pickColor = (key, title) => bar()._settingsMenu._pick(key, title);
+export const colorPicker = () => bar()._colorPicker._picker;
+export const stageEvent = event => bar()._edgeResize._onStageEvent(global.stage, event);
+export const placeLabel = item => bar()._ownDash.placeLabel(item);
+export const positionItems = () => bar()._settingsMenu._positionItems;
+export const monitorItems = () => bar()._settingsMenu._monitorItems;
+export const monitorSubmenu = () => bar()._settingsMenu._monitorSubmenu;
+export const panelBoxes = () => bar()._boxes;
+export const boxWrappers = () => bar()._wraps;
+// Every undo the extension holds: the Bar's and those of the modules it made.
+export const undoSize = () => bar()._undo.size + Object.values(bar()).reduce((n, part) => n + (part?._undo?.size ?? 0), 0);
 
 // Disable (if needed), preset the settings, enable, park the pointer mid-screen. Returns the instance.
 export async function fresh(over = {}) {
@@ -362,7 +433,7 @@ export const CURSOR = Clutter.CursorType;
 export const resizeCursor = pos => pos === 'top' || pos === 'bottom' ? CURSOR.NS_RESIZE : CURSOR.EW_RESIZE;
 export const isVertical = pos => pos === 'left' || pos === 'right';
 // The bar's current thickness in px (its size across the short axis).
-export const thickness = pos => rect(inst()._bar)[isVertical(pos) ? 2 : 3];
+export const thickness = pos => rect(barActor())[isVertical(pos) ? 2 : 3];
 // [start, end] of an actor along the bar's long axis.
 export const span = (pos, a) => {
     const [x, y, w, h] = rect(a);
@@ -370,12 +441,12 @@ export const span = (pos, a) => {
 };
 // How many px of the bar are on screen (it sticks out of the edge by thickness minus this).
 export function visiblePx(pos) {
-    const [x, y, w, h] = rect(inst()._bar);
+    const [x, y, w, h] = rect(barActor());
     return {bottom: H - y, top: y + h, left: x + w, right: W - x}[pos];
 }
 // A point on the bar's own background (not on any child) away from the resize strip, or throws with what covers its centre.
 export function barBackground() {
-    const bar = inst()._bar, [x0, y0, w, h] = rect(bar);
+    const bar = barActor(), [x0, y0, w, h] = rect(bar);
     for (let i = 0; i < 400; i++) {
         const [x, y] = w > h ? [x0 + 20 + i * (w - 40) / 400, y0 + h / 3] : [x0 + w / 3, y0 + 20 + i * (h - 40) / 400];
         if (global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y) === bar)
@@ -385,7 +456,7 @@ export function barBackground() {
 }
 export const pickAt = (x, y) => global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
 // App icons of our dash (the DashIcon buttons).
-export const dashIcons = () => inst()._dash._box.get_children().map(i => i.child).filter(c => c?.app);
+export const dashIcons = () => ourDash()._box.get_children().map(i => i.child).filter(c => c?.app);
 
 // ---------------------------------------------------------------- fake third-party indicators
 let fakes = 0;
@@ -417,7 +488,7 @@ export async function relaidOut(a) {
 // (Relaid out first: the minute may have changed just now.)
 export const plain = async () => (await relaidOut(label()), {width: rect(label())[2], height: rect(label())[3], lines: lines()});
 // Everything whose place along the bar must not depend on the dot.
-export const layout = () => [...boxes(), inst()._dash, clock()].map(a => rect(a).map(Math.round));
+export const layout = () => [...boxes(), ourDash(), clock()].map(a => rect(a).map(Math.round));
 // The panel's boxes take only their natural size along the bar.
 export function natural(vertical, msg) {
     boxes().forEach((b, i) => {
@@ -560,4 +631,4 @@ export async function clientWindow(name = '') {
 }
 
 // The "Position" row of the bar menu (the first row is the "Minimize all windows" action).
-export const positionRow = E => E._menu._getMenuItems().find(i => i.label.text === 'Position');
+export const positionRow = () => barMenu()._getMenuItems().find(i => i.label.text === 'Position');
