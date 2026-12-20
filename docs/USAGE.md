@@ -1,4 +1,4 @@
-# Using One Bar
+# Using one-bar
 
 How each feature behaves. The requirements behind them are in [SPEC.md](../SPEC.md).
 

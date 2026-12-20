@@ -184,7 +184,7 @@ when the user switches the setting on at run time, undoes what it did and leaves
   foreign dash whose first icon has no texture yet, on which the stock method throws).
 * Signals on Shell objects use `connectObject`; plain `connect` is only for actors one-bar creates and destroys itself.
 * Never key a WeakMap or WeakSet by GJS actor wrappers: they can be collected.
-* One Bar's own code writes only its own GSettings, uses no network or files, and runs one subprocess, the color picker;
+* one-bar's own code writes only its own GSettings, uses no network or files, and runs one subprocess, the color picker;
   the stock parts it uses also write (see "Reach" in `docs/INTERNALS.md`).
 
 ## Testing rules

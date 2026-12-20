@@ -1,4 +1,4 @@
-# What One Bar touches
+# What one-bar touches
 
 For auditors and extensions.gnome.org reviewers. It says what the extension changes in the Shell, what it writes, and
 which private GNOME Shell internals it relies on. Private internals are the reason `shell-version` in `metadata.json`
@@ -7,7 +7,7 @@ versions. The lifecycle rules behind the undo are in [SPEC.md](../SPEC.md).
 
 ## Reach
 
-- One Bar's own code writes only its own GSettings (`org.gnome.shell.extensions.one-bar`). It uses no network and no
+- one-bar's own code writes only its own GSettings (`org.gnome.shell.extensions.one-bar`). It uses no network and no
   files, and it does not touch the clipboard. The stock parts it uses also write, listed below.
 - It runs one subprocess: `gjs -m picker/color-picker.js`, started when a color item is chosen. One runs at a time; a
   second choice and `disable()` kill it, and a result that arrives after either is dropped. Cancelling changes
@@ -27,7 +27,7 @@ works, and the module table, are in [SPEC.md](../SPEC.md) (`UndoStack` in `shell
 
 ## What it changes, and the private internals it uses
 
-One list, by topic. Each topic names every module concerned. Each entry says what One Bar changes and which private
+One list, by topic. Each topic names every module concerned. Each entry says what one-bar changes and which private
 internal that takes, and that it is put back on disable. Anything not marked as set is only read.
 
 ### Panel and status area (`bar.js`, `overflowTray.js`, `statusAreaTweaks.js`, `autoHide.js`, `colors.js`)
@@ -48,11 +48,11 @@ internal that takes, and that it is put back on disable. Anything not marked as 
 
 ### Layout, hot corners, fullscreen and monitor (`bar.js`, `edgeResize.js`)
 
-- `Main.layoutManager.panelBox`: emptied, and reserving no space while One Bar is on (hidden under a fullscreen window
+- `Main.layoutManager.panelBox`: emptied, and reserving no space while one-bar is on (hidden under a fullscreen window
   it would keep the stock panel's height). It is tracked again with `affectsStruts: false` and `trackFullscreen: true`,
   so it still hides under a fullscreen window, and tracked as stock again on disable, which puts it last in
   `_trackedActors`.
-- `Main.layoutManager.hotCorners`: the stock code takes the barrier size from the emptied `panelBox`, so One Bar sets
+- `Main.layoutManager.hotCorners`: the stock code takes the barrier size from the emptied `panelBox`, so one-bar sets
   it. Restored on disable.
 - `Main.layoutManager.monitors`' `inFullscreen`, `global.window_group.visible` and `global.display`'s
   `in-fullscreen-changed`: the whole bar hides under a fullscreen window on its own monitor, as the stock panel does,
@@ -66,7 +66,7 @@ internal that takes, and that it is put back on disable. Anything not marked as 
 
 - `Main.ctrlAltTabManager._items`: the "Top Bar" entry's `root` and `proxy` are retargeted to our bar and set back on
   disable.
-- The stock Dash registering itself as a focus group: One Bar removes that, so Tab moves through the whole bar.
+- The stock Dash registering itself as a focus group: one-bar removes that, so Tab moves through the whole bar.
 
 ### Clock and notification dot (`clock.js`, `clockBubble.js`, `colors.js`)
 
@@ -114,8 +114,8 @@ Our own `Dash` instance, except for the patched classes.
   instead of the stock 16/22/32/48/64 px) and `DashItemContainer.showLabel`: patched through `InjectionManager`, on
   the shared classes, but any `Dash` but ours gets the stock behaviour. The one exception: `_adjustIconSize` skips a
   foreign dash whose first icon has no texture yet, on which the stock method would throw. `InjectionManager`
-  restores the methods as they were at enable, so another extension that patched the same methods after One Bar loses
-  that patch when One Bar is disabled, until it is re-enabled itself. `DashIcon` inherits `popupMenu` from `AppIcon`:
+  restores the methods as they were at enable, so another extension that patched the same methods after one-bar loses
+  that patch when one-bar is disabled, until it is re-enabled itself. `DashIcon` inherits `popupMenu` from `AppIcon`:
   disable deletes the own copy that `inject.clear()` leaves.
 - `_showLabelTimeoutId` and `_resetHoverTimeoutId`: cancelled in our undo, because the stock Dash leaks them when it is
   destroyed.

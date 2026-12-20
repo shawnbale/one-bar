@@ -30,7 +30,7 @@ Shell's version.
 
 ### What the test files cover
 
-- `login.test.js` starts the shell in the ubuntu session mode (the user mode where there is none) with One Bar already
+- `login.test.js` starts the shell in the ubuntu session mode (the user mode where there is none) with one-bar already
   enabled (`login.keyfile`), like a real login.
 - `multimon.test.js` adds a second monitor.
 - `package.test.js` checks what extensions.gnome.org checks in an upload: the metadata, the licence, the contents of
@@ -55,7 +55,7 @@ hide a regression.
 The Shell listens for its `startup-complete` only after importing the test script, and on GNOME 51 startup often
 completes first, so the script would never run. The harness in `lib.js` then emits the signal again. Should a startup
 never complete, a watchdog in `run.sh` stops that shell after 90 s without a started script and restarts the file (at
-most twice; the stalled log is kept as `log.tryN`), and says so. `login.test.js` is restarted only once: One Bar is
+most twice; the stalled log is kept as `log.tryN`), and says so. `login.test.js` is restarted only once: one-bar is
 enabled during that startup, so a stall caused by it would come back, and two stalls in a row fail the run.
 
 ## tests/vm.sh: GNOME 51 in virtual machines
@@ -72,7 +72,7 @@ are as of setup, and `update` moves them.
 | `opensuse` | openSUSE Tumbleweed | 51.1 | 2254 | `openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2`: `.sha256` signed by the openSUSE Project Signing Key |
 | `arch` | Arch Linux | 51.1 | 2255 | `Arch-Linux-x86_64-cloudimg-<date>.qcow2`: `.SHA256` signed by the arch-boxes key |
 
-Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which One Bar does not support.
+Debian stable (13) and openSUSE Leap (16) ship GNOME 48, which one-bar does not support.
 
 Commands:
 
@@ -91,9 +91,9 @@ networking: guests reach the Internet, the LAN and the host's loopback services 
 and an output-only Intel HDA sound card: silent in test runs, played through the host's PipeWire in `desktop` (no
 capture device).
 
-### Trying One Bar by hand on GNOME 51
+### Trying one-bar by hand on GNOME 51
 
-`ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs this tree's One Bar for the user `onebar` (enabled; Ubuntu
+`ONEBAR_VM=<vm> tests/vm.sh desktop` resets the VM, installs this tree's one-bar for the user `onebar` (enabled; Ubuntu
 Dock disabled), and opens the VM in a QEMU window where GDM logs `onebar` in automatically (the account has no
 password; the lock screen is off). `tests/vm.sh stop`, or closing the window, ends it. `run`, `update` and `desktop`
 refuse to start while any VM's desktop is open. Use `tests/vm.sh ssh` to get a shell in it.

@@ -51,6 +51,15 @@ export const run = harness(async () => {
         ok(/^(?!^[. ]+$)[a-zA-Z0-9 .]{1,16}$/.test(metadata['version-name']), 'version-name is one the website takes');
     });
 
+    await test('the documentation writes the name as one-bar', () => {
+        const root = Gio.File.new_for_path(ext().path), docs = filesIn(root.get_child('docs')).map(file => `docs/${file}`);
+        ok(docs.length >= 4, `the pages in docs/: ${docs}`);
+        for (const file of ['README.md', 'SPEC.md', ...docs]) {
+            const wrong = read(`${ext().path}/${file}`).split('\n').filter(line => line.includes('One Bar'));
+            eq(wrong, [], `${file}: lines with another spelling`);
+        }
+    });
+
     await test('pack.sh fails, and says so, when a file it lists is missing', async () => {
         const tmp = GLib.dir_make_tmp('onebar-nopack-XXXXXX');
         defer(() => execute(['rm', '-rf', tmp]));
