@@ -162,6 +162,7 @@ export const panel = () => Main.panel;
 export const monitor = () => Main.layoutManager.primaryMonitor;
 export const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 const module = file => import(ext().dir.get_child(file).get_uri());
+export const shellModule = module;   // a module of the running extension, e.g. 'shell/clock.js'
 // Replaces UndoStack.prototype.do (every undoable change of enable() goes through it, or through on()) by
 // `fn(register, change, undo)`: `register(change, undo)` does what the stock method does. Returns the function that puts it back.
 export async function patchUndoDo(fn) {

@@ -3,6 +3,7 @@
 // enable() or a failing undo still brings the stock panel back.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import St from 'gi://St';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {AppIcon} from 'resource:///org/gnome/shell/ui/appDisplay.js';
 import {Dash, DashIcon} from 'resource:///org/gnome/shell/ui/dash.js';
@@ -14,7 +15,7 @@ import {
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources, liveHandlers, liveSources,
     panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets, barActor, ourDash, barMenu, overflowTray, clockBubble,
     dragCover, slidOut, pickColor, undoSize, patchUndoDo, failDoAt, undoErrors, bar, registrations, failRegistrationAt,
-    throwingUndos, prefs
+    throwingUndos, prefs, shellModule
 } from './lib.js';
 
 const watched = () => [Main.layoutManager.panelBox, panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
@@ -278,6 +279,74 @@ export const run = harness(async () => {
             'SettingsMenu', 'StatusAreaTweaks']);
         eq(owners('add'), ['AutoHide', 'Bar', 'Clock', 'Colors', 'DashPatches'].sort());
         ok(list.length >= 65, `registrations: ${list.length}`);
+    });
+    await test('disable() undoes in the order the Shell needs: boxes, panel, tracking, bar last; the settings handler before the menu', async () => {
+        await fresh();
+        const lm = Main.layoutManager, B = bar(), events = [], restores = [];
+        let recording = false;
+        const note = tag => recording && events.push(tag);
+        const wrap = (object, name, tag, when = () => true) => {
+            const real = object[name], own = Object.hasOwn(object, name);
+            object[name] = function (...args) {
+                if (when(...args))
+                    note(tag);
+                return real.apply(this, args);
+            };
+            restores.push(() => (own ? (object[name] = real) : delete object[name]));
+        };
+        defer(() => restores.forEach(restore => restore()));
+        const classes = {};
+        for (const [file, names] of Object.entries({autoHide: ['AutoHide'], clock: ['Clock'], colors: ['Colors'],
+            dash: ['OwnDash', 'OverviewDashHider'], dashPatches: ['DashPatches'], edgeResize: ['EdgeResize'],
+            overflowTray: ['OverflowTray'], clockBubble: ['ClockBubble'], quickSettingsTweaks: ['QuickSettingsTweaks'],
+            settingsMenu: ['SettingsMenu'], statusAreaTweaks: ['StatusAreaTweaks'], bar: ['Bar']})) {
+            const mod = await shellModule(`shell/${file}.js`);
+            names.forEach(name => (classes[name] = mod[name]));
+        }
+        for (const name of Object.keys(classes))
+            if (name !== 'Bar')
+                wrap(classes[name].prototype, 'destroy', `${name}.destroy`);
+        wrap(classes.Bar.prototype, '_setOrientation', 'orientation(false)', vertical => !vertical);
+        wrap(classes.EdgeResize.prototype, 'endDrag', 'endDrag');
+        wrap(classes.StatusAreaTweaks.prototype, 'setPopupSides', 'popupSides(top)', side => side === St.Side.TOP);
+        for (const [object, tag] of [[B._settings, 'settings'], [global.stage, 'stage'], [lm, 'layoutManager'],
+            [global.display, 'display']])
+            wrap(object, 'disconnectObject', `${tag} handlers off`, owner => owner === B);
+        wrap(lm, 'trackChrome', 'panelBox tracked', (actor, flags) => actor === lm.panelBox && flags.affectsStruts);
+        wrap(lm.panelBox, 'insert_child_at_index', 'panel back in panelBox', actor => actor === panel());
+        wrap(panel(), 'insert_child_at_index', 'boxes back in panel', actor => B._boxes.includes(actor));
+        B.actor.connect('destroy', () => note('bar destroyed'));
+        recording = true;
+        await disable();
+        recording = false;
+        const at = tag => {
+            ok(events.includes(tag), `${tag} happened: ${events}`);
+            return events.indexOf(tag);
+        };
+        const before = (a, b) => ok(at(a) < at(b), `${a} before ${b}: ${events}`);
+        // The final group first, with every handler still connected.
+        const group = ['endDrag', 'OverflowTray.destroy', 'ClockBubble.destroy', 'orientation(false)', 'popupSides(top)'];
+        group.slice(1).forEach((tag, i) => before(group[i], tag));
+        for (const tag of ['settings handlers off', 'stage handlers off', 'layoutManager handlers off', 'QuickSettingsTweaks.destroy',
+            'Clock.destroy', 'StatusAreaTweaks.destroy', 'EdgeResize.destroy'])
+            before('popupSides(top)', tag);
+        before('orientation(false)', 'Clock.destroy');   // the clock's stock text and wrapping go back after the last fit
+        before('orientation(false)', 'Colors.destroy');   // the last paint, then the colors are taken out
+        // The menu and the colors after the handlers that could reach them; the hide timer after everything that arms it.
+        before('settings handlers off', 'SettingsMenu.destroy');
+        before('stage handlers off', 'AutoHide.destroy');
+        before('layoutManager handlers off', 'AutoHide.destroy');
+        before('OverflowTray.destroy', 'AutoHide.destroy');
+        before('SettingsMenu.destroy', 'Colors.destroy');
+        before('Colors.destroy', 'AutoHide.destroy');
+        before('AutoHide.destroy', 'DashPatches.destroy');
+        // The dash is patched and used until the boxes are back; the bar goes last.
+        before('DashPatches.destroy', 'OverviewDashHider.destroy');
+        before('OverviewDashHider.destroy', 'boxes back in panel');
+        before('boxes back in panel', 'panel back in panelBox');
+        before('panel back in panelBox', 'panelBox tracked');
+        before('panelBox tracked', 'OwnDash.destroy');
+        before('OwnDash.destroy', 'bar destroyed');
     });
     await test('a throw right after any registration (a change that ran, or an undo added) rolls back to the stock shell', async () => {
         await fresh();
