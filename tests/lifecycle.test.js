@@ -13,7 +13,7 @@ import {
     harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources, liveHandlers, liveSources,
     panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets, barActor, ourDash, barMenu, overflowTray, clockBubble,
-    dragCover, slidOut, pickColor, hideTimer, undoSize, patchUndoDo, failDoAt, undoErrors
+    dragCover, slidOut, pickColor, undoSize, patchUndoDo, failDoAt, undoErrors, bar
 } from './lib.js';
 
 const watched = () => [Main.layoutManager.panelBox, panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
@@ -492,7 +492,7 @@ export const run = harness(async () => {
         // A renamed private: our Dash's _showAppsIcon reads undefined in enable() itself (the 2nd of the five actors moved).
         Object.defineProperty(Dash.prototype, '_showAppsIcon', {configurable: true,
             get() {
-                return new Error().stack.split('\n')[1].startsWith('enable') ? undefined : this._libShowApps;
+                return new Error().stack.split('\n')[1].startsWith('build') ? undefined : this._libShowApps;
             },
             set(v) {
                 this._libShowApps = v;
@@ -609,11 +609,11 @@ export const run = harness(async () => {
             await move(...sliver(pos), 60);   // the bar slides in
             await parkPointer(30);   // and the hide timer starts
             const extra = addFake('right');   // the tray's idle sweep is queued
-            const hand = overflowTray();
+            const hand = overflowTray(), barObject = bar();
             await disable();
             extra.destroy();
             await sleep(1200);   // the 200 ms animation and the 600 ms timer
-            ok(!hand._sweepSource && !hideTimer(), 'no source id is kept');
+            ok(!hand._sweepSource && !barObject._hideTimer, 'no source id is kept');
             eq(kept(E), [], `kept at ${pos}`);
         }
         eq(errors, [], 'no late callback failed');

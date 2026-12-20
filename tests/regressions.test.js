@@ -10,8 +10,8 @@ import Shell from 'gi://Shell';
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 
 import {
-    harness, test, ok, eq, near, defer, UUID, ext, expected, workArea, fresh, disable, inst, settings, setFavorites, sleep,
-    rect, side, snapshot, same, uiScale, addFake, panel, span, isVertical, W, H, POSITIONS, setPrefs, move, button, centre,
+    harness, test, ok, eq, near, defer, UUID, ext, expected, workArea, fresh, disable, settings, setFavorites, sleep, rect,
+    side, snapshot, same, uiScale, addFake, panel, span, isVertical, W, H, POSITIONS, setPrefs, move, button, centre,
     dashIcons, enable, visiblePx, clientWindow, fullscreen, resizeStrip, pointAt, prefs, setPref, clock, label, lines,
     clearOfTick, barActor, ourDash, overflowTray, dragCover, slidOut, logicalThickness, applySettings
 } from './lib.js';

@@ -294,45 +294,46 @@ export async function clearOfTick(seconds) {
     left < seconds && await sleep((left + 1) * 1000);
 }
 // Live settings object of the running extension.
-export const settings = () => inst()._settings;
+export const settings = () => bar()._settings;
 
 // ---------------------------------------------------------------- the parts of the running extension
+// The Bar (shell/bar.js) holds them all.
+export const bar = () => inst()._bar;
 // Tests reach the extension's parts only through these, so a part that moves to another module is changed here once.
-export const barActor = () => inst()._bar;
-export const ourDash = () => inst()._dash;
-export const setOurDash = dash => (inst()._dash = dash);
-export const barMenu = () => inst()._menu;
-export const overflowTray = () => inst()._tray;
-export const clockBubble = () => inst()._bubble;
-export const dragCover = () => inst()._dragCover;
-export const slidOut = () => inst()._slidOut;
-export const placement = () => inst()._placement;
+export const barActor = () => bar()._bar;
+export const ourDash = () => bar()?._dash;   // (null after disable())
+export const setOurDash = dash => (bar()._dash = dash);
+export const barMenu = () => bar()._menu;
+export const overflowTray = () => bar()._tray;
+export const clockBubble = () => bar()._bubble;
+export const dragCover = () => bar()._dragCover;
+export const slidOut = () => bar()._slidOut;
+export const placement = () => bar()._placement;
 export const edgeDir = () => placement().edgeDir;
 export const setEdgeDir = dir => (placement().edgeDir = dir);
 export const barSide = () => placement().side;
 export const appliedVertical = () => placement().isVertical;
-export const logicalThickness = () => inst()._thickness.logical;
-export const liveThickness = () => (inst()._thickness.isLive ? inst()._thickness.logical : null);
+export const logicalThickness = () => bar()._thickness.logical;
+export const liveThickness = () => (bar()._thickness.isLive ? bar()._thickness.logical : null);
 // Sets the live thickness, which applies it at once, as the drag and the slider do; null ends the drag (storing its value).
 export function setLiveThickness(t) {
     if (t === null)
-        inst()._thickness.commit();
+        bar()._thickness.commit();
     else
-        inst()._thickness.setLive(t);
+        bar()._thickness.setLive(t);
 }
-export const applySettings = () => inst()._apply();
-export const paintBar = () => inst()._paint();
-export const pickColor = (key, title) => inst()._pick(key, title);
-export const colorPicker = () => inst()._picker;
-export const stageEvent = event => inst()._onStageEvent(global.stage, event);
-export const placeLabel = item => inst()._placeLabel(item);
-export const positionItems = () => inst()._positionItems;
-export const monitorItems = () => inst()._monitorItems;
-export const monitorSubmenu = () => inst()._monitorSubmenu;
-export const panelBoxes = () => inst()._boxes;
-export const boxWrappers = () => inst()._wraps;
-export const hideTimer = () => inst()._hideTimer;
-export const undoSize = () => inst()._undo.size;
+export const applySettings = () => bar()._apply();
+export const paintBar = () => bar()._paint();
+export const pickColor = (key, title) => bar()._pick(key, title);
+export const colorPicker = () => bar()._picker;
+export const stageEvent = event => bar()._onStageEvent(global.stage, event);
+export const placeLabel = item => bar()._placeLabel(item);
+export const positionItems = () => bar()._positionItems;
+export const monitorItems = () => bar()._monitorItems;
+export const monitorSubmenu = () => bar()._monitorSubmenu;
+export const panelBoxes = () => bar()._boxes;
+export const boxWrappers = () => bar()._wraps;
+export const undoSize = () => bar()._undo.size;
 
 // Disable (if needed), preset the settings, enable, park the pointer mid-screen. Returns the instance.
 export async function fresh(over = {}) {
