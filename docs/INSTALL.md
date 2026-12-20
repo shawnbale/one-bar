@@ -1,7 +1,7 @@
 # Installing from source
 
-Most people should install One Bar from [extensions.gnome.org](https://extensions.gnome.org) (see the
-[README](../README.md)). Install from source to try a change or to run an unreleased version. One Bar supports GNOME
+Most people should install one-bar from [extensions.gnome.org](https://extensions.gnome.org) (see the
+[README](../README.md)). Install from source to try a change or to run an unreleased version. one-bar supports GNOME
 Shell 50 and 51.
 
 The extension's uuid is `one-bar@shawnbale.github.io`. The directory in `~/.local/share/gnome-shell/extensions/` must
@@ -29,7 +29,7 @@ have exactly this name.
    ```
 
    The compiled file is not in git. Do it again after every update: if the compiled schema lacks a setting the code
-   uses, One Bar does not start and the stock panel stays.
+   uses, one-bar does not start and the stock panel stays.
 
 3. Log out and in again. On Wayland, GNOME Shell finds new extensions only at login.
 4. Enable it:
@@ -38,7 +38,7 @@ have exactly this name.
    gnome-extensions enable one-bar@shawnbale.github.io
    ```
 
-Disable Ubuntu Dock or Dash to Dock while you use One Bar, or you get a second dock.
+Disable Ubuntu Dock or Dash to Dock while you use one-bar, or you get a second dock.
 
 ## Update
 
