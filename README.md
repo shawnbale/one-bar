@@ -53,7 +53,7 @@ agents and the reviews run outside this repository; what can be checked here are
   telemetry. One Bar's own code writes only its own GSettings. The stock parts it uses also write: GTK's color dialog
   keeps its recent custom colors (`org.gtk.gtk4.Settings.ColorChooser`), the reused Dash writes the favourite apps, and
   the stock app grid then rewrites its layout.
-- **One subprocess.** The color picker (`gjs -m color-picker.js`) starts only when you choose a color item. It runs
+- **One subprocess.** The color picker (`gjs -m picker/color-picker.js`) starts only when you choose a color item. It runs
   with a fixed argument list and no shell, one at a time, and is killed by a second choice or by `disable()`. Its
   output is used only if it parses as a color, and only to set one of the extension's own settings. It is not
   otherwise sandboxed.

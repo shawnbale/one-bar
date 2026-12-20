@@ -64,7 +64,8 @@ export const run = harness(async () => {
 
     await test('the package holds the licence and the code, and nothing that is not needed to run', async () => {
         const dir = await installedPackage(), files = filesIn(dir);
-        for (const needed of ['LICENSE', 'extension.js', 'metadata.json', 'stylesheet.css', 'schemas/org.gnome.shell.extensions.one-bar.gschema.xml'])
+        for (const needed of ['LICENSE', 'extension.js', 'metadata.json', 'stylesheet.css', 'shell/bar.js', 'picker/color-picker.js',
+            'schemas/org.gnome.shell.extensions.one-bar.gschema.xml'])
             ok(files.includes(needed), `${needed} is in the package: ${files}`);
         const extra = files.filter(f => !/\.js$|^(LICENSE|metadata\.json|stylesheet\.css|schemas\/(org\.gnome\.shell\.extensions\.one-bar\.gschema\.xml|gschemas\.compiled))$/.test(f) ||
             /^tests\/|\.test\.js$/.test(f));
@@ -114,7 +115,7 @@ export const run = harness(async () => {
         for (const file of filesIn(dir).filter(f => f.endsWith('.js'))) {
             const lines = read(dir.get_child(file).get_path()).split('\n');
             ok(lines.slice(0, 3).some(l => l === '// SPDX-License-Identifier: GPL-3.0-or-later'), `${file} has an SPDX line`);
-            ok(lines.every(l => l.length <= 200), `${file} has no line over 200 characters`);
+            ok(lines.every(l => l.length <= 120), `${file} has no line over 120 characters`);
             if (file.endsWith('color-picker.js'))
                 eq(lines[0], '#!@GJS@ -m');
         }
