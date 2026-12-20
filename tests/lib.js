@@ -15,7 +15,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
-export const UUID = 'one-bar@user.local';
+export const UUID = 'one-bar@shawnbale.github.io';
 export const W = 1920, H = 1080;
 export const POSITIONS = ['bottom', 'top', 'left', 'right'];
 export const sleep = ms => Scripting.sleep(ms);

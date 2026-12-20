@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Two optional add-ons for One Bar.
 //   OverflowTray: moves third-party indicators out of the panel's right box into a popup behind an
 //                 arrow button; Shell-owned indicators (BUILT_INS) always stay in the bar.

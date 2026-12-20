@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // One Bar: replaces the top panel and the dock with a single bar on any screen edge.
 // Settings live in the bar's right-click menu (or the Menu key while the bar has focus); there is no prefs window.
 //
