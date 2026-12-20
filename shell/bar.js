@@ -250,9 +250,7 @@ export class Bar {
     _syncTray(side) {
         const wanted = this._settings.get_boolean('overflow-tray');
         if (wanted && !this._tray) {
-            // (Stored before it is built: a build() that throws leaves it to the undo.)
-            this._tray = new OverflowTray();
-            this._tray.build(side);
+            this._tray = new OverflowTray(side);
         } else if (!wanted && this._tray) {
             this._destroyTray();
         }
@@ -262,8 +260,7 @@ export class Bar {
     _syncBubble(side) {
         const wanted = this._settings.get_boolean('clock-bubble');
         if (wanted && !this._bubble) {
-            this._bubble = new ClockBubble();
-            this._bubble.build(side);
+            this._bubble = new ClockBubble(side);
         } else if (!wanted && this._bubble) {
             this._destroyBubble();
         }

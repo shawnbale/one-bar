@@ -266,7 +266,7 @@ export const run = harness(async () => {
         await sleep(300);
         same(base, 'after the sweep');
     });
-    await test('a throw inside the build() of the tray or the clock bubble, after its popup exists, leaves no trace', async () => {
+    await test('a throw inside the constructor of the tray or the clock bubble, after its popup exists, leaves no trace', async () => {
         const {OverflowTray} = await widgets(), menu = panel().statusArea.dateMenu.menu, sweep = OverflowTray.prototype._sweep;
         for (const [name, arm, disarm] of [
             ['tray', () => (OverflowTray.prototype._sweep = () => {
@@ -283,8 +283,50 @@ export const run = harness(async () => {
             defer(disarm);
             failedEnable(disarm);
             await sleep(300);
-            same(base, `after a throw in the ${name}'s build()`);
+            same(base, `after a throw in the ${name}'s constructor`);
             eq(liveHandlers(...watched()), handlers, `no handler left by the ${name}`);
+        }
+    });
+    await test('the tray or the bubble switched on at run time, with a constructor that throws halfway, leaves nothing and works the next time', async () => {
+        const {OverflowTray} = await widgets(), sweep = OverflowTray.prototype._sweep;
+        for (const [key, name, arm, disarm] of [
+            ['overflow-tray', '_tray', () => (OverflowTray.prototype._sweep = () => {
+                throw new Error('injected');
+            }), () => (OverflowTray.prototype._sweep = sweep)],
+            ['clock-bubble', '_bubble', () => (panel().statusArea.dateMenu.menu.connectObject = () => {
+                throw new Error('injected');
+            }), () => delete panel().statusArea.dateMenu.menu.connectObject]]) {
+            await fresh({'auto-hide': true, [key]: false});
+            await sleep(300);
+            const base = snapshot(), handlers = liveHandlers(...watched()), real = settings().get_boolean;
+            // The setting is read as on only inside this test's own _apply() calls: a throw in the 'changed' handler
+            // would be logged as an error.
+            settings().get_boolean = k => k === key || real.call(settings(), k);
+            defer(() => delete settings().get_boolean);
+            defer(disarm);
+            arm();
+            let thrown = null;
+            try {
+                bar()._apply();
+            } catch (e) {
+                thrown = e.message;
+            }
+            disarm();
+            eq(thrown, 'injected', `${key}: _apply() rethrows the failure`);
+            eq(bar()[name], null, `${key}: the field stays null`);
+            same(base, `${key}: after the throw`);
+            eq(liveHandlers(...watched()), handlers, `${key}: no handler left`);
+            await parkPointer();
+            bar()._autoHide.schedule();
+            await sleep(1000);
+            ok(slidOut(), `${key}: auto-hide still hides the bar`);
+            bar()._apply();
+            ok(bar()[name], `${key}: switched on again, it is made`);
+            delete settings().get_boolean;
+            bar()._apply();
+            eq(bar()[name], null, `${key}: switched off, it is gone`);
+            await sleep(300);
+            same(base, `${key}: after switching on and off`);
         }
     });
     await test('a throw halfway through the dash patches (its 2nd override) leaves no stock method patched', async () => {
