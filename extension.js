@@ -5,10 +5,11 @@
 // How: the stock Main.panel is taken off the stage, its three boxes (left, center, right) are
 // reparented into our own St.BoxLayout around a stock Dash, each box inside a wrapper of ours that never expands (so that wrapper is
 // then the box's parent), and disable() puts everything back.
-// The extension itself fetches and writes nothing except its own GSettings (org.gnome.shell.extensions.one-bar), and executes
+// The extension's own code fetches nothing and writes only its own GSettings (org.gnome.shell.extensions.one-bar), and executes
 // only `gjs -m color-picker.js` (GTK's color dialog, which cannot run inside the Shell): when a color is chosen from the menu, one
-// at a time, killed on disable(). The reused stock Dash still writes org.gnome.shell favorite-apps
-// when the user pins, unpins or reorders icons (and the stock app grid then rewrites app-picker-layout).
+// at a time, killed on disable(). The stock parts it uses also write: GTK's dialog keeps its recent custom colors in
+// org.gtk.gtk4.Settings.ColorChooser; the reused stock Dash writes org.gnome.shell favorite-apps when the user pins, unpins or
+// reorders icons (and the stock app grid then rewrites app-picker-layout).
 //
 // Auto-hide keeps the bar shown while: the pointer is on it, a privacy indicator is visible (it must
 // never be hidden), a panel menu is open or key focus is inside the bar, Main.modalCount > 0, the

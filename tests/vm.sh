@@ -2,7 +2,7 @@
 # The GNOME 51 test VMs (KVM/QEMU): [ONEBAR_VM=<vm>] tests/vm.sh create|start|stop|reset|update|sync|ssh|run|desktop
 #   fedora (default): Fedora 45 (stock GNOME 51, Adwaita); ubuntu: Ubuntu 26.10 (Ubuntu's GNOME 51, Yaru, Ubuntu Dock);
 #   debian: Debian 14 "forky" (testing); opensuse: openSUSE Tumbleweed; arch: Arch Linux. ONEBAR_VM=all: run, stop or update each in turn.
-#   create: first-time setup from the verified cloud image in $DIR/dl (see README): overlay disk, SSH key,
+#   create: first-time setup from the verified cloud image in $DIR/dl (see docs/TESTING.md): overlay disk, SSH key,
 #           cloud-init NoCloud seed (served once on 127.0.0.1), GNOME packages, cloud-init disabled afterwards (its datasource
 #           timeouts would hold sshd back), then the clean snapshot 'ready'. Takes the host lock like run and update.
 #   start / stop: boot headless / shut down cleanly.   reset: (stopped) back to the 'ready' snapshot.

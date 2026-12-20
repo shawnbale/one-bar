@@ -7,8 +7,12 @@ set -e
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 OUT=$(mkdir -p "${1:-.}" && cd "${1:-.}" && pwd)
 EXTRA=(LICENSE widgets.js color-picker.js)   # files and directories, relative to the repository
-args=()
-for f in "${EXTRA[@]}"; do args+=(--extra-source="$f"); done
 cd "$ROOT"
-gnome-extensions pack --force --quiet --out-dir="$OUT" "${args[@]}" .
-ls "$OUT"/*.shell-extension.zip
+args=()
+for f in "${EXTRA[@]}"; do   # (gnome-extensions pack skips a missing extra source without a word)
+    [ -e "$f" ] || { echo "pack.sh: $f is listed in EXTRA but does not exist in $ROOT" >&2; exit 1; }
+    args+=(--extra-source="$f")
+done
+gnome-extensions pack --force --out-dir="$OUT" "${args[@]}" .
+uuid=$(sed -n 's/.*"uuid": *"\([^"]*\)".*/\1/p' metadata.json)
+ls "$OUT/$uuid.shell-extension.zip"

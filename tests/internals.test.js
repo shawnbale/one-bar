@@ -6,7 +6,7 @@ import Gio from 'gi://Gio';
 import {Dash} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, fresh, prefs, ext, disable, sleep, move, click, rclick, button, pressKey, parkPointer, centre, rect,
+import {harness, test, ok, eq, filesIn, fresh, prefs, ext, disable, sleep, move, click, rclick, button, pressKey, parkPointer, centre, rect,
     addFake, barBackground, pickAt, dashIcons, positionRow, closeMenu, showMenu, visiblePx, sliver, uiScale, defer, panel,
     POSITIONS} from './lib.js';
 
@@ -163,14 +163,8 @@ export const run = harness(async () => {
             /Clutter\.get_default_backend/, /pointerWatcher/, /start-in-overview/, /\bvfunc_key_press_event\b/];
         // Every .js file of the extension outside tests/ (the extension directory is a symlink to the repository:
         // dot-directories such as .git or .claude are skipped).
-        const sources = (dir, prefix = '') => [...dir.enumerate_children('standard::name,standard::type', Gio.FileQueryInfoFlags.NONE, null)]
-            .flatMap(info => {
-                const name = info.get_name();
-                if (info.get_file_type() === Gio.FileType.DIRECTORY)
-                    return name.startsWith('.') || prefix === '' && name === 'tests' ? [] : sources(dir.get_child(name), `${prefix}${name}/`);
-                return name.endsWith('.js') ? [prefix + name] : [];
-            });
-        const files = sources(Gio.File.new_for_path(ext().path));
+        const files = filesIn(Gio.File.new_for_path(ext().path), dir => dir.startsWith('.') || dir === 'tests')
+            .filter(f => f.endsWith('.js'));
         ok(files.includes('extension.js') && files.includes('widgets.js'), `the sources are found: ${files}`);
         for (const f of files) {
             const [, bytes] = Gio.File.new_for_path(`${ext().path}/${f}`).load_contents(null);

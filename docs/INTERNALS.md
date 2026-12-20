@@ -7,13 +7,15 @@ versions. The lifecycle rules behind the undo are in [SPEC.md](../SPEC.md).
 
 ## Reach
 
-- The extension writes only its own GSettings (`org.gnome.shell.extensions.one-bar`). It uses no network and no files,
-  and it does not touch the clipboard.
+- One Bar's own code writes only its own GSettings (`org.gnome.shell.extensions.one-bar`). It uses no network and no
+  files, and it does not touch the clipboard. The stock parts it uses also write, listed below.
 - It runs one subprocess: `gjs -m color-picker.js`, started when a color item is chosen. One runs at a time; a second
   choice and `disable()` kill it, and a result that arrives after either is dropped. Cancelling changes nothing. The
   arguments are a fixed list (no shell): the script's path in the extension directory, the dialog title, `alpha` or
   empty, and the color to start from. Only its standard output is piped, and the output is used only if it parses as a
-  color. The helper sets `GSK_RENDERER=cairo` unless the environment sets another renderer.
+  color, and only to set one of the extension's own settings. The helper sets `GSK_RENDERER=cairo` unless the
+  environment sets another renderer. It is not otherwise sandboxed. GTK's color dialog in it keeps its recent custom
+  colors in its own schema, `org.gtk.gtk4.Settings.ColorChooser`.
 - The reused stock Dash still writes `org.gnome.shell favorite-apps` when you pin, unpin or reorder icons, and the stock
   app grid then rewrites `org.gnome.shell app-picker-layout`.
 
