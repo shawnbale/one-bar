@@ -1,7 +1,7 @@
 {
   "uuid": "one-bar@shawnbale.github.io",
   "url": "https://github.com/shawnbale/one-bar",
-  "name": "One Bar",
+  "name": "one-bar",
   "version-name": "1.0",
   "description": "Merges the top panel and the dock into a single bar on any screen edge.",
   "shell-version": ["50", "51"],

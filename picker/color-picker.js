@@ -1,6 +1,6 @@
 #!@GJS@ -m
 // SPDX-License-Identifier: GPL-3.0-or-later
-// GTK's color dialog, run by One Bar as `gjs -m color-picker.js TITLE ALPHA INITIAL` (GTK cannot run inside the
+// GTK's color dialog, run by one-bar as `gjs -m color-picker.js TITLE ALPHA INITIAL` (GTK cannot run inside the
 // Shell): ALPHA is 'alpha' to let the user choose transparency, INITIAL the color it opens with. Prints the chosen
 // color on stdout; prints nothing when the dialog is cancelled or closed.
 import Adw from 'gi://Adw?version=1';

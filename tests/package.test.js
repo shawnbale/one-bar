@@ -46,6 +46,7 @@ export const run = harness(async () => {
     await test('metadata.json: a namespace of ours, the repository as url, no key the website sets or does not know', () => {
         const metadata = JSON.parse(read(`${ext().path}/metadata.json`));
         eq(metadata.uuid, 'one-bar@shawnbale.github.io');
+        eq(metadata.name, 'one-bar');
         eq(metadata.url, 'https://github.com/shawnbale/one-bar');
         eq(Object.keys(metadata).sort(), ['description', 'name', 'settings-schema', 'shell-version', 'url', 'uuid', 'version-name']);
         ok(/^(?!^[. ]+$)[a-zA-Z0-9 .]{1,16}$/.test(metadata['version-name']), 'version-name is one the website takes');
