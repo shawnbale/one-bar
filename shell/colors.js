@@ -31,6 +31,8 @@ export class Colors {
                 'hiding', () => (bar.remove_style_pseudo_class('overview'), this.paint()));
             if (Main.panel.has_style_pseudo_class('overview'))
                 bar.add_style_pseudo_class('overview');   // (no undo: the bar is destroyed with its class)
+            // The stock dash creates its items without our color. (After OwnDash's own handler on it: the separator is sized first.)
+            this._undo.on(dash._box, 'child-added', () => this.paint());
             // New workspaces get dots in the text color.
             const workspaces = Main.panel.statusArea.activities?.get_first_child();
             if (workspaces)

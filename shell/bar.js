@@ -5,7 +5,6 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
-import {Dash} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {reparent, uiScale} from './actors.js';
@@ -13,6 +12,7 @@ import {AutoHide} from './autoHide.js';
 import {Clock} from './clock.js';
 import {ClockBubble} from './clockBubble.js';
 import {Colors} from './colors.js';
+import {OverviewDashHider, OwnDash} from './dash.js';
 import {DashPatches} from './dashPatches.js';
 import {ColorPicker} from './colorPicker.js';
 import {OverflowTray} from './overflowTray.js';
@@ -28,8 +28,8 @@ export class Bar {
         this._settings = settings;
         this._undo = new UndoStack(this);
         this._thickness = new Thickness(settings, () => this._apply());
-        // (Also _dash and _settingsMenu: an undo of a change that never ran must not hit the objects of an earlier build.)
-        this._dash = this._settingsMenu = this._tray = this._bubble = this._autoHide = this._edgeResize = this._clock = this._colors = this._statusArea = this._quickSettings = null;
+        // (Also _ownDash and _settingsMenu: an undo of a change that never ran must not hit the objects of an earlier build.)
+        this._ownDash = this._settingsMenu = this._tray = this._bubble = this._autoHide = this._edgeResize = this._clock = this._colors = this._statusArea = this._quickSettings = null;
         this._colorPicker = new ColorPicker(path);
         this._placement = new Placement();   // no edge until _apply() finds a monitor
     }
@@ -43,18 +43,10 @@ export class Bar {
         // The bar goes first so that its destroy() is the last undo; the panel's boxes are moved in
         // after it and moved back before.
         this._undo.do(() => Main.layoutManager.addChrome(this._bar), () => this._bar.destroy());
-        // The stock Dash never cancels its label timers when destroyed: one still pending would hit the dead dash.
-        // It is destroyed here too, so a failed enable() (the dash not yet in the bar) leaves no orphan.
-        this._undo.do(() => (this._dash = new Dash()), () => {
-            // Mid-drag, a destroyed Dash would keep its DND drag monitor (it no longer hears the overview's item-drag-end).
-            this._dash?._endItemDrag();   // (?.: null when new Dash() threw)
-            ['_showLabelTimeoutId', '_resetHoverTimeoutId'].forEach(k => this._dash?.[k] > 0 && GLib.Source.remove(this._dash[k]));
-            this._dash?.destroy();
-        });
-        // (Too many icons must not paint over the clock. 51's Dash is reactive, so overview clicks don't fall through: here it would cover the bar's empty space.)
-        this._dash.set({x_expand: true, y_expand: true, clip_to_allocation: true, reactive: false});
+        // (?.: undefined when the constructor threw; it has rolled itself back.)
+        this._undo.do(() => (this._ownDash = new OwnDash({placement: this._placement})), () => this._ownDash?.destroy());
         // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would never leave it.
-        this._undo.do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._dash)),
+        this._undo.do(() => (global.focus_manager.add_group(this._bar), global.focus_manager.remove_group(this._ownDash.actor)),
             () => global.focus_manager.remove_group(this._bar));
         // The emptied panelBox must reserve nothing: while it is hidden (fullscreen) it keeps its old height, and the stock
         // code goes on making a strut of it. It still follows fullscreen (the notification banners follow its visibility).
@@ -73,16 +65,9 @@ export class Bar {
         // A flag given to the constructor, even false, is not computed.
         const wraps = this._wraps = this._boxes.map(() => new St.BoxLayout({x_expand: false, y_expand: false}));
         this._undo.do(() => (this._boxes.forEach((b, i) => reparent(b, wraps[i])),
-                [wraps[0], this._dash._showAppsIcon, this._dash, wraps[1], wraps[2]].forEach(a => reparent(a, this._bar))),
+                [wraps[0], this._ownDash.showAppsIcon, this._ownDash.actor, wraps[1], wraps[2]].forEach(a => reparent(a, this._bar))),
             () => this._boxes.forEach(b => reparent(b, panel)));   // (the wrappers die with the bar)
-        // The overview has its own stock dash: take it out of the layout. Another extension can bring it
-        // back (Ubuntu Dock's disable() shows it again), so every extension state change hides it again.
-        // (With Ubuntu Dock enabled, Main.overview.dash is the dock's own dash: leave that one alone.)
-        const hidden = new Set();   // every stock Dash we hid (another extension may swap Main.overview.dash meanwhile)
-        const hideDash = () => Main.overview.dash instanceof Dash &&
-            hidden.add(Main.overview.dash).forEach(d => d.set({visible: false, height: 0}));
-        this._undo.do(hideDash, () => hidden.forEach(d => d.set({visible: true, height: -1})));
-        this._undo.on(Main.extensionManager, 'extension-state-changed', hideDash);
+        this._undo.do(() => (this._hider = new OverviewDashHider()), () => this._hider?.destroy());
         // Ctrl+Alt+Tab "Top Bar" should focus our bar, not the off-stage panel.
         const tabItem = Main.ctrlAltTabManager._items.find(i => i.root === panel) ?? {};
         // (popup() lists only items whose proxy is mapped, so the proxy follows too.)
@@ -90,8 +75,8 @@ export class Bar {
 
         // Stock app icon menus, but opening away from the bar; labels beside the bar; icons sized to the thickness.
         // (?.: undefined when the constructor threw; it has rolled itself back.)
-        this._undo.do(() => (this._dashPatches = new DashPatches({dash: this._dash, bar: this._bar, placement: this._placement,
-            sizeSeparator: () => this._sizeSeparator(), placeLabel: item => this._placeLabel(item)})),
+        this._undo.do(() => (this._dashPatches = new DashPatches({dash: this._ownDash.actor, bar: this._bar, placement: this._placement,
+            sizeSeparator: () => this._ownDash.sizeSeparator(), placeLabel: item => this._ownDash.placeLabel(item)})),
         () => this._dashPatches?.destroy());
 
         // Registered before the signal handlers and the _apply undo, so it runs after both: anything they
@@ -100,17 +85,11 @@ export class Bar {
             holds: () => Boolean(this._tray?.isOpen || this._edgeResize.isDragging)})), () => this._autoHide?.destroy());
         this._undo.add(() => this._colorPicker.destroy());
         // (Registered before the signals, so it runs after them: it undoes the paint of _setOrientation(false) too.)
-        this._undo.do(() => (this._colors = new Colors({settings, bar: this._bar, dash: this._dash, placement: this._placement,
+        this._undo.do(() => (this._colors = new Colors({settings, bar: this._bar, dash: this._ownDash.actor, placement: this._placement,
             thickness: this._thickness})), () => this._colors?.destroy());
         // (?.: undefined when the constructor threw; it has rolled itself back.)
         this._undo.do(() => (this._settingsMenu = new SettingsMenu({settings, bar: this._bar, thickness: this._thickness,
             colorPicker: this._colorPicker, colors: this._colors})), () => this._settingsMenu?.destroy());
-        // A click on Show Apps opens the app grid (from the window picker too, through the overview's own Show Apps
-        // button) or closes the overview; the button follows the overview's own (Super+A, Escape back to the windows).
-        this._undo.on(this._dash.showAppsButton, 'clicked', b => !b.checked ? Main.overview.hide()
-            : Main.overview.visible ? (Main.overview.dash.showAppsButton.checked = true) : Main.overview.showApps());
-        this._undo.on(Main.overview.dash.showAppsButton, 'notify::checked', s => (this._dash.showAppsButton.checked = s.checked));
-        this._undo.on(Main.overview, 'hiding', () => (this._dash.showAppsButton.checked = false));
         // (The window group is hidden by the overview and the lock screen.)
         this._undo.on(global.display, 'in-fullscreen-changed', () => this._hideUnderFullscreen());
         this._undo.on(global.window_group, 'notify::visible', () => this._hideUnderFullscreen());
@@ -125,14 +104,6 @@ export class Bar {
         this._undo.on(ctx, 'changed', () => this._apply());
         this._undo.do(() => (this._statusArea = new StatusAreaTweaks({boxes: this._boxes, placement: this._placement})),
             () => this._statusArea?.destroy());
-        // Icons must fit the real room along the bar (y in a vertical one): the dash plus Show Apps, a sibling as large as the
-        // icons. The dash's length alone depends on the icon size, which could then flip between two values forever.
-        // (Show Apps comes before the dash, so its allocation is already the new one here.)
-        this._undo.on(this._dash._box, 'child-added', () => (this._sizeSeparator(), this._colors.paint()));   // the stock dash creates it icon-tall
-        this._undo.on(this._dash, 'notify::allocation', d => {
-            const axis = this._placement.edgeDir[0] ? 'height' : 'width';
-            d.setMaxSize(d[axis] + d._showAppsIcon[axis], this._placement.thicknessPx);
-        });
         this._undo.on(this._bar, 'key-press-event', (_bar, e) => {
             if (e.get_key_symbol() !== Clutter.KEY_Escape)
                 return Clutter.EVENT_PROPAGATE;
@@ -172,7 +143,7 @@ export class Bar {
         // A failing undo must not keep the stock panel from coming back (UndoStack.run() goes on past it).
         this._undo.run();
         // Nothing that is destroyed or disconnected may stay reachable.
-        this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._settingsMenu = this._tray =
+        this._undo = this._settings = this._bar = this._boxes = this._wraps = this._ownDash = this._hider = this._settingsMenu = this._tray =
             this._bubble = this._autoHide = this._edgeResize = this._clock = this._colors = this._statusArea = this._quickSettings = this._colorPicker = this._dashPatches =
             this._placement = this._thickness = null;
     }
@@ -233,15 +204,9 @@ export class Bar {
         Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(this._placement.thicknessPx));
     }
 
-    // The stock separator is a vertical rule as tall as an icon; in a vertical bar it must be a thin horizontal one.
-    _sizeSeparator() {
-        this._dash._separator?.set_height(this._placement.edgeDir[0] ? 1 : this._dash.iconSize);
-    }
-
     _setOrientation(vertical) {
         const o = vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
-        const {FILL, START} = Clutter.ActorAlign, {_dashContainer: container, _box: box} = this._dash;
-        for (const a of [this._bar, ...this._boxes, ...this._wraps, container, box.layout_manager,
+        for (const a of [this._bar, ...this._boxes, ...this._wraps, ...this._ownDash.orientables,
             Main.panel.statusArea.activities?.get_first_child()])
             a && (a.orientation = o);   // another extension may have destroyed Activities
         this._clock.setOrientation(o);
@@ -252,25 +217,6 @@ export class Bar {
         this._colors.paint();   // (the font size first: the clock is measured with it)
         this._clock.fit();
         (vertical || wasVertical) && this._statusArea.centreIndicators(vertical);   // (a horizontal bar that never was vertical leaves them alone)
-        // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
-        for (const a of [box, this._dash._showAppsIcon])
-            a.set({x_expand: vertical, y_expand: !vertical});
-        // Vertically the dash would not shrink below its natural height and push the rest off-screen.
-        box.min_height_set = vertical;
-        this._sizeSeparator();
-        // (Only an expanding container honours START in the dash's BinLayout.)
-        container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
-    }
-
-    // Dash tooltip on the inside of the screen, next to the item.
-    _placeLabel(item) {
-        const [dx, dy] = this._placement.edgeDir, label = item.label;
-        const [x, y] = item.get_transformed_position(), [w, h] = item.get_transformed_size();
-        const gap = label.get_theme_node().get_length('-y-offset');
-        label.set_position(
-            Math.clamp(x + (w - label.width) / 2 - dx * ((w + label.width) / 2 + gap),
-                0, global.stage.width - label.width),
-            Math.clamp(y + (h - label.height) / 2 - dy * ((h + label.height) / 2 + gap),
-                0, global.stage.height - label.height));
+        this._ownDash.setVertical(vertical);
     }
 }

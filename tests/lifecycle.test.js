@@ -492,7 +492,7 @@ export const run = harness(async () => {
         // A renamed private: our Dash's _showAppsIcon reads undefined in enable() itself (the 2nd of the five actors moved).
         Object.defineProperty(Dash.prototype, '_showAppsIcon', {configurable: true,
             get() {
-                return new Error().stack.split('\n')[1].startsWith('build') ? undefined : this._libShowApps;
+                return new Error().stack.split('\n')[2].startsWith('build') ? undefined : this._libShowApps;   // (1 is OwnDash's getter)
             },
             set(v) {
                 this._libShowApps = v;
