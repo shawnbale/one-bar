@@ -457,8 +457,7 @@ export const run = harness(async () => {
     await test('the first enable() of a session with no monitor yet does not fail, and the bar appears with the monitor', async () => {
         await fresh();
         await disable();
-        const lm = Main.layoutManager, real = lm.primaryMonitor, E = inst();
-        E._edgeDir = E._thicknessPx = undefined;   // as on the Extension object of a new session (no _apply() ever ran)
+        const lm = Main.layoutManager, real = lm.primaryMonitor;
         const restore = () => Object.defineProperty(lm, 'primaryMonitor', {value: real, writable: true, configurable: true});
         Object.defineProperty(lm, 'primaryMonitor', {get: () => null, configurable: true});
         defer(restore);

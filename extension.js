@@ -19,6 +19,7 @@ import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {reparent, uiScale} from './shell/actors.js';
 import {ClockBubble} from './shell/clockBubble.js';
 import {OverflowTray} from './shell/overflowTray.js';
+import {Placement, Thickness} from './shell/placement.js';
 import {UndoStack} from './shell/undoStack.js';
 
 // edge name -> (dx, dy), the unit vector from the screen centre toward that edge.
@@ -48,12 +49,14 @@ export default class OneBar extends Extension {
     enable() {
         this._undo = new UndoStack(this);
         // (Also _dash and _menu: an undo of a change that never ran must not hit the objects of an earlier enable().)
-        this._dash = this._menu = this._side = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
-            this._liveThickness = this._monitor = this._picker = this._menuKey = null;
-        this._edgeDir = [0, 0], this._thicknessPx = 0, this._vertical = false, this._clockWrites = this._clockSince = 0;   // no edge until _apply() finds a monitor
+        this._dash = this._menu = this._tray = this._bubble = this._hideTimer = this._slidOut = this._dragCover =
+            this._picker = this._menuKey = null;
+        this._clockWrites = this._clockSince = 0;
+        this._placement = new Placement();   // no edge until _apply() finds a monitor
         try {
             const panel = Main.panel, ctx = St.ThemeContext.get_for_stage(global.stage);
             const settings = this._settings = this.getSettings();
+            this._thickness = new Thickness(settings, () => this._apply());
             this._boxes = [panel._leftBox, panel._centerBox, panel._rightBox];
             this._bar = new St.BoxLayout({name: 'panel', reactive: true, track_hover: true});
 
@@ -148,7 +151,7 @@ export default class OneBar extends Extension {
             this._undo.on(Main.layoutManager, 'hot-corners-changed', () => this._sizeCorners());
             // 'changed' (not notify::scale-factor, which comes before the restyle): the clock is measured with the new font.
             this._undo.on(ctx, 'changed', () => this._apply());
-            this._boxes.forEach(b => this._undo.on(b, 'child-added', () => (this._setPopupSides(this._side), this._vertical && this._centreIndicators(true))));
+            this._boxes.forEach(b => this._undo.on(b, 'child-added', () => (this._setPopupSides(this._placement.side), this._placement.isVertical && this._centreIndicators(true))));
             // The stock panel's 'overview' look (transparent in the overview): the bar is #panel too, so the theme does the rest.
             // (Its own _on: the Show Apps 'hiding' handler above is another concern.)
             // The chosen colors are off there: the bar is painted again.
@@ -160,14 +163,14 @@ export default class OneBar extends Extension {
             // (Show Apps comes before the dash, so its allocation is already the new one here.)
             this._undo.on(this._dash._box, 'child-added', () => (this._sizeSeparator(), this._paint()));   // the stock dash creates it icon-tall
             this._undo.on(this._dash, 'notify::allocation', d => {
-                const axis = this._edgeDir[0] ? 'height' : 'width';
-                d.setMaxSize(d[axis] + d._showAppsIcon[axis], this._thicknessPx);
+                const axis = this._placement.edgeDir[0] ? 'height' : 'width';
+                d.setMaxSize(d[axis] + d._showAppsIcon[axis], this._placement.thicknessPx);
             });
             // Auto-hide re-evaluates on: hover, key focus / open panel menu, privacy indicators, the auto-hide setting.
             this._undo.on(this._bar, 'notify::hover', () => this._scheduleAutoHide());
             // A wrapped (vertical) clock changes height when its text does (format settings).
             // (Only measures: restyling the bar from here would restyle the dot inside its own texture swap, which crashes the Shell.)
-            const remeasure = () => this._vertical && this._fitClock();
+            const remeasure = () => this._placement.isVertical && this._fitClock();
             this._undo.on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', remeasure);
             // So does the unread dot below it. (The stock spacer's binding is connected in dateMenu.js's constructor, so it
             // has run by then. After a scale change the dot has its new size once its texture, a child, is replaced; notify::height
@@ -272,9 +275,9 @@ export default class OneBar extends Extension {
         this._undo?.run();
         // Nothing that is destroyed or disconnected may stay reachable from the extension object (the EGO guidelines ask for it).
         // The same fields as enable() starts with, and those the menu and the dash set up.
-        this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._menu = this._side = this._tray =
-            this._bubble = this._hideTimer = this._dragCover = this._monitor = this._picker = this._privacyIndicators =
-            this._positionItems = this._monitorItems = this._monitorSubmenu = this._liveThickness = this._edgeDir = null;
+        this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._menu = this._tray =
+            this._bubble = this._hideTimer = this._dragCover = this._picker = this._privacyIndicators =
+            this._positionItems = this._monitorItems = this._monitorSubmenu = this._placement = this._thickness = null;
     }
 
     // Patches of the stock dash classes, all acting on our dash only. `ext` is the extension; inside the
@@ -283,14 +286,14 @@ export default class OneBar extends Extension {
         const ext = this;
         inject.overrideMethod(DashIcon.prototype, 'popupMenu', orig => function (...args) {
             if (ext._dash?.contains(this)) {   // never touch the overview's dash
-                this._popupMenuSide = ext._side;
-                this._menu?.actor.updateArrowSide(ext._side);
+                this._popupMenuSide = ext._placement.side;
+                this._menu?.actor.updateArrowSide(ext._placement.side);
             }
             return orig.apply(this, args);
         });
         // Stock reorder-by-drag compares the pointer's x with the box width; a vertical bar needs y.
         inject.overrideMethod(Dash.prototype, 'handleDragOver', orig => function (source, actor, x, y, ...rest) {
-            if (ext._dash === this && ext._edgeDir[0]) {
+            if (ext._dash === this && ext._placement.edgeDir[0]) {
                 // The stock code turns x into a slot (an index in the box), leaving the placeholder and the separator out
                 // of both the count and the box width. Find the slot under the pointer along y the same way, then hand the
                 // stock code the x of that slot's middle.
@@ -321,10 +324,10 @@ export default class OneBar extends Extension {
                 return;
             const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
                 .flatMap(a => a.get_preferred_size().slice(2));
-            const n = items.length, [padAlong, padCross] = ext._edgeDir[0] ? [buttonH - iconH, buttonW - iconW] : [buttonW - iconW, buttonH - iconH];
+            const n = items.length, [padAlong, padCross] = ext._placement.edgeDir[0] ? [buttonH - iconH, buttonW - iconW] : [buttonW - iconW, buttonH - iconH];
             // n + 1 shares: the icons, Show Apps (which has no padding) and one spare icon, whose length stays free.
             const along = (this._maxWidth - n * padAlong - (n - 1) * this.get_theme_node().get_length('spacing')) / (n + 1);
-            const size = Math.max(12, Math.floor(Math.min(ext._thicknessPx - padCross, along) / uiScale()));
+            const size = Math.max(12, Math.floor(Math.min(ext._placement.thicknessPx - padCross, along) / uiScale()));
             if (size === this.iconSize)
                 return;
             this.iconSize = size;
@@ -364,21 +367,19 @@ export default class OneBar extends Extension {
         sizeItem.can_focus = false;
         slider.connectObject('key-focus-in', () => (sizeItem.active = true), 'key-focus-out', () => (sizeItem.active = false), sizeItem);
         // A pointer drag moves the bar live and writes dconf once, at its end; arrow keys write at once.
-        slider.connect('drag-begin', () => (this._liveThickness = this._thickness()));
-        slider.connect('drag-end', () => this._commitThickness());
+        slider.connect('drag-begin', () => this._thickness.begin());
+        slider.connect('drag-end', () => this._thickness.commit());
         slider.connect('notify::value', () => {
             const t = Math.round(MIN_PX + (MAX_PX - MIN_PX) * slider.value);
-            if (t === this._thickness())
+            if (t === this._thickness.logical)
                 return;
-            if (this._liveThickness === null) {
+            if (!this._thickness.isLive)
                 this._settings.set_int('thickness', t);
-            } else {
-                this._liveThickness = t;
-                this._apply();
-            }
+            else
+                this._thickness.setLive(t);
         });
         // (Stock step() continues from _unsnappedValue, which only drags reset: clear it, or a step after an outside change jumps.)
-        const sync = () => (slider._unsnappedValue = null, slider.value = (this._thickness() - MIN_PX) / (MAX_PX - MIN_PX));
+        const sync = () => (slider._unsnappedValue = null, slider.value = (this._thickness.logical - MIN_PX) / (MAX_PX - MIN_PX));
         this._settings.connectObject('changed::thickness', sync, slider);   // slider owns the handler
         sync();
         menu.addMenuItem(sizeItem);
@@ -393,7 +394,7 @@ export default class OneBar extends Extension {
             menu.addAction(title, () => this._pick(key, title));
         menu.addAction('Reset colors', () => Object.keys(COLORS).forEach(key => this._settings.reset(key)));
         // Closing the menu mid-drag ends the slider drag (`void`: a true return would stop other handlers).
-        menu.connect('open-state-changed', (_menu, open) => void (open || this._commitThickness()));
+        menu.connect('open-state-changed', (_menu, open) => void (open || this._thickness.commit()));
         new PopupMenu.PopupMenuManager(this._bar).addMenu(menu);
         // The menu actor must be on the stage (uiGroup) to render, but stays hidden until opened.
         Main.uiGroup.add_child(menu.actor);
@@ -418,19 +419,6 @@ export default class OneBar extends Extension {
         });
     }
 
-    // The bar's thickness in logical px: an edge or slider drag's in-progress value, else the stored one.
-    _thickness() {
-        return this._liveThickness ?? this._settings.get_int('thickness');
-    }
-
-    // End a drag's live thickness: store it (one dconf write per drag) and let the stored value rule again.
-    _commitThickness() {
-        const t = this._liveThickness;
-        this._liveThickness = null;
-        if (t !== null)
-            this._settings.set_int('thickness', t);
-    }
-
     // (Re)build the "Show on" items: Primary display ('') and one per connected monitor, like Position's.
     _fillMonitorMenu() {
         this._monitorSubmenu.menu.removeAll();
@@ -452,18 +440,18 @@ export default class OneBar extends Extension {
         const side = St.Side[position.toUpperCase()];
         // The monitor the bar lives on: the one whose connector the `monitor` setting names, else the primary.
         const lm = Main.layoutManager, connector = settings.get_string('monitor');
-        const monitor = this._monitor = lm.monitors[global.backend.get_monitor_manager().get_monitor_for_connector(connector)] ?? lm.primaryMonitor;
+        const monitor = this._placement.monitor = lm.monitors[global.backend.get_monitor_manager().get_monitor_for_connector(connector)] ?? lm.primaryMonitor;
         if (!monitor)
             return;   // monitors-changed with no monitor left
-        const thickPx = this._thickness() * uiScale();   // physical px
-        this._thicknessPx = thickPx;
+        const thickPx = this._thickness.logical * uiScale();   // physical px
+        this._placement.thicknessPx = thickPx;
         this._sizeCorners();
         const vertical = dx !== 0, [w, h] = vertical ? [thickPx, monitor.height] : [monitor.width, thickPx];
-        const sideChanged = side !== this._side;
+        const sideChanged = side !== this._placement.side;
         if (sideChanged)
             this._menu.close({animate: false});   // the open menu is anchored to the old edge (an object: 51's signature; 50 reads it as NONE)
-        this._side = side;
-        this._edgeDir = [dx, dy];   // unit vector toward the bar's edge; [0] !== 0 means a vertical bar
+        this._placement.side = side;
+        this._placement.edgeDir = [dx, dy];   // unit vector toward the bar's edge; [0] !== 0 means a vertical bar
 
         bar.set_position(dx > 0 ? monitor.x + monitor.width - w : monitor.x,
             dy > 0 ? monitor.y + monitor.height - h : monitor.y);
@@ -497,17 +485,17 @@ export default class OneBar extends Extension {
     // Hidden under a fullscreen window on the bar's own monitor, as the stock panel is (not for the overview or the lock screen,
     // which hide the window group). Not by trackChrome(), which looks the monitor up from where the bar lies.
     _hideUnderFullscreen() {
-        this._bar.visible = !(global.window_group.visible && this._monitor?.inFullscreen);
+        this._bar.visible = !(global.window_group.visible && this._placement.monitor?.inFullscreen);
     }
 
     // The stock hot corners size their barriers from panelBox, which is empty: use the bar thickness.
     _sizeCorners() {
-        Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(this._thicknessPx));
+        Main.layoutManager.hotCorners.forEach(c => c?.setBarrierSize(this._placement.thicknessPx));
     }
 
     // The stock separator is a vertical rule as tall as an icon; in a vertical bar it must be a thin horizontal one.
     _sizeSeparator() {
-        this._dash._separator?.set_height(this._edgeDir[0] ? 1 : this._dash.iconSize);
+        this._dash._separator?.set_height(this._placement.edgeDir[0] ? 1 : this._dash.iconSize);
     }
 
     // Yaru draws the battery 3/16 of the icon right of centre in its charging, charged and plugged-in glyphs, to make
@@ -516,7 +504,7 @@ export default class OneBar extends Extension {
         const icon = Main.panel.statusArea.quickSettings._system?._indicator;
         if (!icon)
             return;
-        const shifted = this._vertical && St.Settings.get().gtk_icon_theme.startsWith('Yaru') &&
+        const shifted = this._placement.isVertical && St.Settings.get().gtk_icon_theme.startsWith('Yaru') &&
             /-(charging|charged|plugged-in)-symbolic$/.test(icon.gicon?.get_names?.()[0] ?? '');
         icon.translation_x = shifted ? -3 / 16 * icon.width : 0;
     }
@@ -529,8 +517,8 @@ export default class OneBar extends Extension {
         for (const a of [this._bar, ...this._boxes, ...this._wraps, container, box.layout_manager, indicators,
             ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child(), row])
             a && (a.orientation = o);   // another extension may have destroyed or emptied Activities, or emptied the clock
-        const wasVertical = this._vertical;
-        this._vertical = vertical;   // what is applied now (_edgeDir[0] is what the position setting asks for; _apply() brings them together)
+        const wasVertical = this._placement.isVertical;
+        this._placement.isVertical = vertical;   // what is applied now (edgeDir[0] is what the position setting asks for; _apply() brings them together)
         this._alignBattery();
         this._paint();   // (the font size first: the clock is measured with it)
         this._fitClock();
@@ -550,7 +538,7 @@ export default class OneBar extends Extension {
     _fitClock() {
         const clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
         // (Another extension may have taken the text out of the clock: it is then off the stage, and a vertical bar has nothing to fit.)
-        const vertical = this._vertical && clock.contains(clock._clockDisplay);
+        const vertical = this._placement.isVertical && clock.contains(clock._clockDisplay);
         // The clock's dot goes below its text in a vertical bar; the spacer that balances it in a horizontal one is hidden there
         // (and then has the dot's visibility again, as the stock binding sets it).
         const spacer = row?.get_children().find(c => c.get_constraints().some(k => k.source === clock._indicator));
@@ -588,8 +576,8 @@ export default class OneBar extends Extension {
     _paint(colored = true) {
         const [panel, text] = ['panel-color', 'text-color'].map(key =>
             colored && !this._bar.has_style_pseudo_class('overview') ? cssColor(this._settings.get_string(key)) : '');
-        this._bar.style_class = [this._vertical && 'one-bar-vertical', text && 'one-bar-text'].filter(Boolean).join(' ');
-        this._bar.style = `font-size: ${this._thickness() / PANEL_EM}px;${panel && `background-color: ${panel};`}${text && `color: ${text};`}`;
+        this._bar.style_class = [this._placement.isVertical && 'one-bar-vertical', text && 'one-bar-text'].filter(Boolean).join(' ');
+        this._bar.style = `font-size: ${this._thickness.logical / PANEL_EM}px;${panel && `background-color: ${panel};`}${text && `color: ${text};`}`;
         const fill = color => color && `background-color: ${color};`;
         // The running dots are white in every theme and showed only on the theme's dark tile, which is gone: with no font color they
         // take the clock's, the theme's text color. (A label off the stage, taken away by another extension, has no theme node.)
@@ -635,7 +623,7 @@ export default class OneBar extends Extension {
 
     // Dash tooltip on the inside of the screen, next to the item.
     _placeLabel(item) {
-        const [dx, dy] = this._edgeDir, label = item.label;
+        const [dx, dy] = this._placement.edgeDir, label = item.label;
         const [x, y] = item.get_transformed_position(), [w, h] = item.get_transformed_size();
         const gap = label.get_theme_node().get_length('-y-offset');
         label.set_position(
@@ -649,10 +637,10 @@ export default class OneBar extends Extension {
     // callers). It animates only with auto-hide on and `instant` falsy; with auto-hide off it just snaps
     // to the shown position.
     _slide(instant) {
-        const autoHide = this._settings.get_boolean('auto-hide'), [dx, dy] = this._edgeDir;
+        const autoHide = this._settings.get_boolean('auto-hide'), [dx, dy] = this._placement.edgeDir;
         // When hidden, 1 px stays on screen so the bar still receives hover.
         const hidden = autoHide && this._slidOut, bar = this._bar;
-        const offset = hidden ? this._thicknessPx - 1 : 0;
+        const offset = hidden ? this._placement.thicknessPx - 1 : 0;
         // The hidden bar sticks out of the screen edge; with a neighbouring monitor there it would paint over it and
         // catch its pointer, so clip the hidden bar to its sliver.
         const clip = () => hidden && bar.set_clip(dx < 0 ? bar.width - 1 : 0, dy < 0 ? bar.height - 1 : 0,
@@ -696,14 +684,14 @@ export default class OneBar extends Extension {
 
     _endDrag() {
         this._dragCover = this._dragCover?.destroy();   // destroy() returns undefined
-        this._commitThickness();
+        this._thickness.commit();
         this._setResizeCursor(false);
     }
 
     // Resize cursor on or off; the comparison avoids resetting the cursor on every motion event.
     _setResizeCursor(on) {
         const type = Clutter.CursorType;   // vertical bar: the resize runs along x
-        const cursor = !on ? type.INHERIT : this._edgeDir[0] ? type.EW_RESIZE : type.NS_RESIZE;
+        const cursor = !on ? type.INHERIT : this._placement.edgeDir[0] ? type.EW_RESIZE : type.NS_RESIZE;
         // On the bar (and the drag cover), not the stage: a stage cursor would be drawn over grabs (dialogs, menus) and
         // would overwrite one that other Shell code set (the dwell-click crosshair).
         if (this._bar.cursor_type !== cursor)
@@ -714,28 +702,27 @@ export default class OneBar extends Extension {
     // (left button), resize cursor on hover, and right-click on bare bar background toggling the menu.
     _onStageEvent(_stage, e) {
         const type = e.type(), bar = this._bar;
-        const monitor = this._monitor;
+        const monitor = this._placement.monitor;
         if (!monitor || ![MOTION, BUTTON_PRESS, BUTTON_RELEASE].includes(type))
             return Clutter.EVENT_PROPAGATE;
-        const [dx, dy] = this._edgeDir;
+        const [dx, dy] = this._placement.edgeDir;
         const [x, y] = e.get_coords(), scale = uiScale();
         // Distance of the pointer from the screen edge the bar sits on (grows toward the screen centre).
         const fromEdge = dx * ((dx > 0 ? monitor.x + monitor.width : monitor.x) - x) +
             dy * ((dy > 0 ? monitor.y + monitor.height : monitor.y) - y);
         // Only pick when the pointer is within the bar's thickness of that edge.
-        const target = fromEdge >= 0 && fromEdge <= this._thicknessPx
+        const target = fromEdge >= 0 && fromEdge <= this._placement.thicknessPx
             ? global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y) : null;
         if (this._dragCover) {
             if (type === MOTION && e.get_state() & Clutter.ModifierType.BUTTON1_MASK) {
-                this._liveThickness = Math.clamp(Math.round(fromEdge / scale), MIN_PX, MAX_PX);   // stored when the drag ends
-                this._apply();
+                this._thickness.setLive(Math.clamp(Math.round(fromEdge / scale), MIN_PX, MAX_PX));   // stored when the drag ends
             } else if (type === MOTION || type === BUTTON_RELEASE && e.get_button() === 1)   // the release, or a motion without the button (a lost release)
                 this._endDrag();
             return Clutter.EVENT_STOP;
         }
         // The strip spans the whole inner edge, over icons too: the resize cursor tells the user
         // they are in it.
-        const onResizeEdge = target && bar.contains(target) && fromEdge > this._thicknessPx - GRAB_PX * scale;
+        const onResizeEdge = target && bar.contains(target) && fromEdge > this._placement.thicknessPx - GRAB_PX * scale;
         if (type === MOTION) {
             this._setResizeCursor(onResizeEdge);
         } else if (type === BUTTON_PRESS && onResizeEdge && e.get_button() === 1) {

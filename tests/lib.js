@@ -306,16 +306,19 @@ export const overflowTray = () => inst()._tray;
 export const clockBubble = () => inst()._bubble;
 export const dragCover = () => inst()._dragCover;
 export const slidOut = () => inst()._slidOut;
-export const edgeDir = () => inst()._edgeDir;
-export const setEdgeDir = dir => (inst()._edgeDir = dir);
-export const barSide = () => inst()._side;
-export const appliedVertical = () => inst()._vertical;
-export const logicalThickness = () => inst()._thickness();
-export const liveThickness = () => inst()._liveThickness;
-// Sets the live thickness (null: none) and applies the settings, as the drag and the slider do.
+export const placement = () => inst()._placement;
+export const edgeDir = () => placement().edgeDir;
+export const setEdgeDir = dir => (placement().edgeDir = dir);
+export const barSide = () => placement().side;
+export const appliedVertical = () => placement().isVertical;
+export const logicalThickness = () => inst()._thickness.logical;
+export const liveThickness = () => (inst()._thickness.isLive ? inst()._thickness.logical : null);
+// Sets the live thickness, which applies it at once, as the drag and the slider do; null ends the drag (storing its value).
 export function setLiveThickness(t) {
-    inst()._liveThickness = t;
-    inst()._apply();
+    if (t === null)
+        inst()._thickness.commit();
+    else
+        inst()._thickness.setLive(t);
 }
 export const applySettings = () => inst()._apply();
 export const paintBar = () => inst()._paint();
