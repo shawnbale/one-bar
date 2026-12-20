@@ -302,7 +302,6 @@ export const bar = () => inst()._bar;
 // Tests reach the extension's parts only through these, so a part that moves to another module is changed here once.
 export const barActor = () => bar()._bar;
 export const ourDash = () => bar()?._dash;   // (null after disable())
-export const setOurDash = dash => (bar()._dash = dash);
 export const barMenu = () => bar()._menu;
 export const overflowTray = () => bar()._tray;
 export const clockBubble = () => bar()._bubble;

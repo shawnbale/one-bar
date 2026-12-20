@@ -32,6 +32,17 @@ export class UndoStack {
         this._undos.push(undo);
     }
 
+    // For a constructor: runs `build`, and if it throws runs the undos registered so far and rethrows. The object never
+    // reaches its caller, so nobody else could undo what it made.
+    attempt(build) {
+        try {
+            build();
+        } catch (e) {
+            this.run();
+            throw e;
+        }
+    }
+
     run() {
         while (this._undos.length) {
             try {

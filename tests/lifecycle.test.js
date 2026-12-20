@@ -287,7 +287,7 @@ export const run = harness(async () => {
             eq(liveHandlers(...watched()), handlers, `no handler left by the ${name}`);
         }
     });
-    await test('a throw halfway through _patchDash (its 2nd override) leaves no stock method patched', async () => {
+    await test('a throw halfway through the dash patches (its 2nd override) leaves no stock method patched', async () => {
         await fresh();
         await disable();
         const base = snapshot(), real = InjectionManager.prototype.overrideMethod, popupMenu = DashIcon.prototype.popupMenu;

@@ -109,8 +109,8 @@ export const run = harness(async () => {
         ok(topBar().root === barActor(), 'retargeted to the bar');
         await disable();
         ok(topBar().root === P(), 'restored to the panel');
-        const E2 = await fresh({position: 'left'});
-        ok(topBar().root === E2._bar, 'and again after a re-enable');
+        await fresh({position: 'left'});
+        ok(topBar().root === barActor(), 'and again after a re-enable');
     });
 
     await test('popups of a centre-box indicator open away from the bar', async () => {

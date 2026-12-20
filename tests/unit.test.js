@@ -8,7 +8,7 @@ import {DashItemContainer} from 'resource:///org/gnome/shell/ui/dash.js';
 
 import {
     harness, closeMenu, test, ok, eq, near, fresh, disable, settings, ext, sleep, move, click, centre, widgets, side, addFake,
-    liveHandlers, rect, ourDash, overflowTray, clockBubble, edgeDir, setEdgeDir, barSide, placeLabel, setOurDash
+    liveHandlers, rect, ourDash, overflowTray, clockBubble, edgeDir, setEdgeDir, barSide, placeLabel
 } from './lib.js';
 
 const P = () => Main.panel;
@@ -249,16 +249,14 @@ export const run = harness(async () => {
         await sleep(500);
         eq(clear(clockBubble()._popup, clock), true, 'clock bubble');
     });
-    await test('injected wrappers survive _dash being null', async () => {
+    await test('injected wrappers call through for items that are not ours', async () => {
         await fresh();
-        const dash = ourDash();
         const container = new DashItemContainer();   // not ours: the wrapper must just call through
         container.setChild(new St.Button({label: 'x'}));
         container.setLabelText('x');
         Main.uiGroup.add_child(container);
         container.show(false);
         await sleep(100);   // allocated before showLabel() places the label from its position (else a NaN allocation)
-        setOurDash(null);
         try {
             container.showLabel();
             container.hideLabel();
@@ -268,7 +266,6 @@ export const run = harness(async () => {
             closeMenu(icon._menu);
             await sleep(300);   // the label's hide animation ends before the container (and its label) is destroyed
         } finally {
-            setOurDash(dash);
             container.destroy();
         }
         await disable();

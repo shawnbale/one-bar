@@ -8,8 +8,7 @@ import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {Dash, DashIcon, DashItemContainer} from 'resource:///org/gnome/shell/ui/dash.js';
+import {Dash, DashIcon} from 'resource:///org/gnome/shell/ui/dash.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
@@ -17,6 +16,7 @@ import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {reparent, uiScale} from './actors.js';
 import {ClockBubble} from './clockBubble.js';
 import {cssColor} from './colors.js';
+import {DashPatches} from './dashPatches.js';
 import {ColorPicker} from './colorPicker.js';
 import {OverflowTray} from './overflowTray.js';
 import {Placement, Thickness} from './placement.js';
@@ -108,15 +108,10 @@ export class Bar {
         this._undo.do(() => (tabItem.root = tabItem.proxy = this._bar), () => (tabItem.root = tabItem.proxy = panel));
 
         // Stock app icon menus, but opening away from the bar; labels beside the bar; icons sized to the thickness.
-        // popupMenu is inherited from AppIcon; inject.clear() restores it as DashIcon's own property, which would
-        // hide later AppIcon.prototype.popupMenu patches (other extensions) from DashIcons, so it is deleted again.
-        const inject = new InjectionManager(), ownPopupMenu = Object.hasOwn(DashIcon.prototype, 'popupMenu');
-        this._undo.do(() => this._patchDash(inject), () => {
-            // Stock icons leave their menus in uiGroup.
-            this._dash._box.get_children().forEach(c => c.child?._menu?.destroy());
-            inject.clear();
-            ownPopupMenu || delete DashIcon.prototype.popupMenu;
-        });
+        // (?.: undefined when the constructor threw; it has rolled itself back.)
+        this._undo.do(() => (this._dashPatches = new DashPatches({dash: this._dash, bar: this._bar, placement: this._placement,
+            sizeSeparator: () => this._sizeSeparator(), placeLabel: item => this._placeLabel(item)})),
+        () => this._dashPatches?.destroy());
 
         // Registered before the signal handlers and the _apply undo, so it runs after both: anything they
         // arm (undoing the tray can change key focus) is cleared here.
@@ -270,70 +265,8 @@ export class Bar {
         this._undo.run();
         // Nothing that is destroyed or disconnected may stay reachable.
         this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._menu = this._tray =
-            this._bubble = this._hideTimer = this._dragCover = this._colorPicker = this._privacyIndicators =
+            this._bubble = this._hideTimer = this._dragCover = this._colorPicker = this._dashPatches = this._privacyIndicators =
             this._positionItems = this._monitorItems = this._monitorSubmenu = this._placement = this._thickness = null;
-    }
-
-    // Patches of the stock dash classes, all acting on our dash only. `ext` is the extension; inside the
-    // wrappers `this` is the patched DashIcon / Dash / DashItemContainer.
-    _patchDash(inject) {
-        const ext = this;
-        inject.overrideMethod(DashIcon.prototype, 'popupMenu', orig => function (...args) {
-            if (ext._dash?.contains(this)) {   // never touch the overview's dash
-                this._popupMenuSide = ext._placement.side;
-                this._menu?.actor.updateArrowSide(ext._placement.side);
-            }
-            return orig.apply(this, args);
-        });
-        // Stock reorder-by-drag compares the pointer's x with the box width; a vertical bar needs y.
-        inject.overrideMethod(Dash.prototype, 'handleDragOver', orig => function (source, actor, x, y, ...rest) {
-            if (ext._dash === this && ext._placement.edgeDir[0]) {
-                // The stock code turns x into a slot (an index in the box), leaving the placeholder and the separator out
-                // of both the count and the box width. Find the slot under the pointer along y the same way, then hand the
-                // stock code the x of that slot's middle.
-                const others = [this._dragPlaceholder, this._separator].filter(Boolean);
-                const slots = this._box.get_n_children() - others.length;
-                const height = this._box.height - others.reduce((sum, a) => sum + a.height, 0);
-                const width = this._box.width - others.reduce((sum, a) => sum + a.width, 0);
-                const slot = Math.floor(y * slots / height);
-                // Under RTL text the stock code reads x mirrored (slot = slots - x's slot); a vertical bar is never mirrored.
-                const xSlot = this.text_direction === Clutter.TextDirection.RTL ? slots - slot : slot;
-                x = height > 0 && slots > 0 ? (xSlot + 0.5) * width / slots : 0;
-            }
-            return orig.call(this, source, actor, x, y, ...rest);
-        });
-        // Stock sizing picks one of the fixed sizes (16 px icons in a 32 px bar): fill the thickness instead
-        // (each button keeps its own small padding), and shrink only when the icons would overflow the room along the bar
-        // (_maxWidth, in a vertical bar too: the dash's length plus Show Apps').
-        inject.overrideMethod(Dash.prototype, '_adjustIconSize', orig => function () {
-            const items = [...this._box.get_children(), this._showAppsIcon]
-                .filter(a => a.child?._delegate?.icon && !a.animatingOut);
-            // Each button's padding around its icon, per axis, measured on an icon that has its texture (a new icon in a
-            // dash hidden under a fullscreen window has none yet; without any, keep the current size). The stock method throws
-            // on a first icon without one (the overview's dash, hidden by us), which would stop its _redisplay() before the new icons show.
-            const probe = items.find(a => a.child._delegate.icon.icon);
-            if (ext._dash !== this || this._maxWidth < 0)
-                return probe === items[0] ? orig.call(this) : undefined;
-            if (!probe)
-                return;
-            const [buttonW, buttonH, iconW, iconH] = [probe.child, probe.child._delegate.icon.icon]
-                .flatMap(a => a.get_preferred_size().slice(2));
-            const n = items.length, [padAlong, padCross] = ext._placement.edgeDir[0] ? [buttonH - iconH, buttonW - iconW] : [buttonW - iconW, buttonH - iconH];
-            // n + 1 shares: the icons, Show Apps (which has no padding) and one spare icon, whose length stays free.
-            const along = (this._maxWidth - n * padAlong - (n - 1) * this.get_theme_node().get_length('spacing')) / (n + 1);
-            const size = Math.max(12, Math.floor(Math.min(ext._placement.thicknessPx - padCross, along) / uiScale()));
-            if (size === this.iconSize)
-                return;
-            this.iconSize = size;
-            this.emit('icon-size-changed');
-            items.forEach(a => a.child._delegate.icon.setIconSize(size));
-            ext._sizeSeparator();
-        });
-        inject.overrideMethod(DashItemContainer.prototype, 'showLabel', orig => function (...args) {
-            orig.apply(this, args);
-            if (ext._bar?.contains(this))   // the dash's items and Show Apps, not the overview's dash
-                ext._placeLabel(this);
-        });
     }
 
     _buildMenu() {
