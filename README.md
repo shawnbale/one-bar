@@ -1,7 +1,7 @@
 ## What
 
 A no-frills GNOME Shell extension that merges the top panel and the dash into one Windows-like taskbar on any screen edge. 
-Built to be easily audited, with a focus on stability and security.
+Built to be lean and easily audited, with a focus on stability and security.
 
 Disable Ubuntu Dock or Dash to Dock while you use it, or you get a second dock. The two color items in the menu need
 `gjs` with GTK 4 and libadwaita installed.
