@@ -3,7 +3,6 @@
 // What it changes in the Shell and which private internals it uses: docs/INTERNALS.md.
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
-import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {Dash} from 'resource:///org/gnome/shell/ui/dash.js';
@@ -11,6 +10,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {reparent, uiScale} from './actors.js';
 import {AutoHide} from './autoHide.js';
+import {Clock} from './clock.js';
 import {ClockBubble} from './clockBubble.js';
 import {cssColor} from './colors.js';
 import {DashPatches} from './dashPatches.js';
@@ -29,9 +29,8 @@ export class Bar {
         this._undo = new UndoStack(this);
         this._thickness = new Thickness(settings, () => this._apply());
         // (Also _dash and _settingsMenu: an undo of a change that never ran must not hit the objects of an earlier build.)
-        this._dash = this._settingsMenu = this._tray = this._bubble = this._autoHide = this._edgeResize = null;
+        this._dash = this._settingsMenu = this._tray = this._bubble = this._autoHide = this._edgeResize = this._clock = null;
         this._colorPicker = new ColorPicker(path);
-        this._clockWrites = this._clockSince = 0;
         this._placement = new Placement();   // no edge until _apply() finds a monitor
     }
 
@@ -137,17 +136,6 @@ export class Bar {
             const axis = this._placement.edgeDir[0] ? 'height' : 'width';
             d.setMaxSize(d[axis] + d._showAppsIcon[axis], this._placement.thicknessPx);
         });
-        // A wrapped (vertical) clock changes height when its text does (format settings).
-        // (Only measures: restyling the bar from here would restyle the dot inside its own texture swap, which crashes the Shell.)
-        const remeasure = () => this._placement.isVertical && this._fitClock();
-        this._undo.on(panel.statusArea.dateMenu._clockDisplay, 'notify::text', remeasure);
-        // So does the unread dot below it. (The stock spacer's binding is connected in dateMenu.js's constructor, so it
-        // has run by then. After a scale change the dot has its new size once its texture, a child, is replaced; notify::height
-        // would come during allocation, and Clutter warns.)
-        this._undo.on(panel.statusArea.dateMenu._indicator, 'notify::visible', remeasure, 'child-added', remeasure);
-        // And when the bar shows after being hidden (under a fullscreen window): St restyles only mapped widgets, so the clock
-        // was measured with its old font. (The whole bar is mapped and styled by the time this fires.)
-        this._undo.on(this._bar, 'notify::visible', remeasure);
         // New workspaces get dots in the text color.
         const workspaces = panel.statusArea.activities?.get_first_child();
         workspaces && this._undo.on(workspaces, 'child-added', () => this._paint());
@@ -198,11 +186,11 @@ export class Bar {
         // puts back the stock clock text and indicator alignments), popup sides, and the stock clock's ellipsize and wrap
         // mode (_setOrientation(false) leaves a horizontal clock ellipsized).
         // (destroy() returns undefined, so the slot is cleared.)
-        const clockText = panel.statusArea.dateMenu._clockDisplay.clutter_text;
-        const [ellipsize, wrapMode] = [clockText.ellipsize, clockText.line_wrap_mode];
+        // (?.: undefined when the constructor threw; it has rolled itself back.)
+        // The Clock captures the stock ellipsize and wrap mode before the first _apply() changes them, and puts them back last.
+        this._undo.do(() => (this._clock = new Clock({bar: this._bar, placement: this._placement})), () => this._clock?.destroy());
         // (No closing of the open panel menu before the popup sides are reset: a menu still fading out can be allocated once more
         // at the old edge and keep a flipped _arrowSide, but that is on a closed menu and its next open() recomputes it.)
-        this._undo.add(() => clockText.set({ellipsize, line_wrap_mode: wrapMode}));
         this._undo.add(() => this._setPopupSides(St.Side.TOP));
         this._undo.add(() => this._setOrientation(false));
         this._undo.add(() => (this._bubble = this._bubble?.destroy()));
@@ -217,7 +205,7 @@ export class Bar {
         this._undo.run();
         // Nothing that is destroyed or disconnected may stay reachable.
         this._undo = this._settings = this._bar = this._boxes = this._wraps = this._dash = this._settingsMenu = this._tray =
-            this._bubble = this._autoHide = this._edgeResize = this._colorPicker = this._dashPatches =
+            this._bubble = this._autoHide = this._edgeResize = this._clock = this._colorPicker = this._dashPatches =
             this._placement = this._thickness = null;
     }
 
@@ -296,16 +284,16 @@ export class Bar {
     _setOrientation(vertical) {
         const o = vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
         const {FILL, START} = Clutter.ActorAlign, {_dashContainer: container, _box: box} = this._dash;
-        const row = Main.panel.statusArea.dateMenu.get_first_child();
         const indicators = Main.panel.statusArea.quickSettings._indicators;   // each indicator's own icons stack too (e.g. Wi-Fi + VPN)
         for (const a of [this._bar, ...this._boxes, ...this._wraps, container, box.layout_manager, indicators,
-            ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child(), row])
-            a && (a.orientation = o);   // another extension may have destroyed or emptied Activities, or emptied the clock
+            ...indicators.get_children().filter(c => c instanceof St.BoxLayout), Main.panel.statusArea.activities?.get_first_child()])
+            a && (a.orientation = o);   // another extension may have destroyed Activities
+        this._clock.setOrientation(o);
         const wasVertical = this._placement.isVertical;
         this._placement.isVertical = vertical;   // what is applied now (edgeDir[0] is what the position setting asks for; _apply() brings them together)
         this._alignBattery();
         this._paint();   // (the font size first: the clock is measured with it)
-        this._fitClock();
+        this._clock.fit();
         (vertical || wasVertical) && this._centreIndicators(vertical);   // (a horizontal bar that never was vertical leaves them alone)
         // The dash (and Show Apps) only grow along the cross axis, so the icons stay packed.
         for (const a of [box, this._dash._showAppsIcon])
@@ -315,43 +303,6 @@ export class Bar {
         this._sizeSeparator();
         // (Only an expanding container honours START in the dash's BinLayout.)
         container.set({x_expand: true, y_expand: true, x_align: vertical ? FILL : START, y_align: vertical ? START : FILL});
-    }
-
-    // The clock's text and size: the text wrapped and shortened, the dot below it, the height. Writes no style, so it can run
-    // from the unread dot's texture swap.
-    _fitClock() {
-        const clock = Main.panel.statusArea.dateMenu, row = clock.get_first_child(), text = clock._clockDisplay.clutter_text;
-        // (Another extension may have taken the text out of the clock: it is then off the stage, and a vertical bar has nothing to fit.)
-        const vertical = this._placement.isVertical && clock.contains(clock._clockDisplay);
-        // The clock's dot goes below its text in a vertical bar; the spacer that balances it in a horizontal one is hidden there
-        // (and then has the dot's visibility again, as the stock binding sets it).
-        const spacer = row?.get_children().find(c => c.get_constraints().some(k => k.source === clock._indicator));
-        spacer && (spacer.visible = !vertical && clock._indicator.visible);
-        // The stock 12-hour clock pads a one-digit hour with a figure space (a digit wide, invisible): a wrapped line would
-        // start with it and look off-centre. A vertical bar shows the clock's text without it, a horizontal one the stock text.
-        // The stock binding rewrites the padded text on every tick and format change; that fires notify::text, whose handler
-        // (enable()) calls this again and strips it again. Derived from the label's own text: another extension's text is only
-        // stripped (which converges, so no ping-pong with one that re-sets its text on notify::text), and the stock text is put
-        // back only if the label still holds it, stripped. No write when equal: it would only re-enter that handler.
-        const label = clock._clockDisplay, stock = clock._clock?.clock, bare = stock?.replaceAll('\u2007', '');
-        const shown = vertical ? label.text.replaceAll('\u2007', '') : label.text === bare ? stock : label.text;
-        // (A writer that undoes our write on notify::text would loop for ever, each notify arriving after the last write returned:
-        // at most 20 writes a second, then its text stays until the next second.)
-        const now = GLib.get_monotonic_time();
-        if (now - this._clockSince > GLib.USEC_PER_SEC)
-            [this._clockSince, this._clockWrites] = [now, 0];
-        if (label.text !== shown && this._clockWrites++ < 20)
-            label.text = shown;
-        // Wrapped at words, and inside a word too long for the bar's width (no single line spills out sideways).
-        text.set({line_wrap: vertical, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
-        // Wrapped, the clock is taller; its button ignores the width when sizing its height. Measured unellipsized, its text gets
-        // at most a quarter of the bar: a longer one (and one too wide for a horizontal bar) ends in "…" instead of
-        // pushing quick settings off the bar. So the clock gets the row's height less what the text has over that quarter: the dot's
-        // room comes on top and never costs the text.
-        text.ellipsize = Pango.EllipsizeMode.NONE;
-        const [need, total] = vertical ? [label, row].map(a => a.get_preferred_height(this._bar.width - 2 * clock._minHPadding)[1]) : [];
-        clock.set_height(vertical ? total - Math.max(need - this._bar.height / 4, 0) : -1);
-        text.ellipsize = vertical && need <= this._bar.height / 4 ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
     }
 
     // The bar's style class and inline style (the font size: the theme sizes its panel and icons in em, so thickness/PANEL_EM scales
