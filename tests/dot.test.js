@@ -9,7 +9,7 @@ import {
     harness, test, ok, eq, near, defer, fresh, disable, enable, ext, sleep, rect, centre, isVertical, snapshot, same, setPref,
     addFake, panel, click, move, parkPointer, pressKey, closeMenu, liveHandlers, liveSources, visiblePx, sliver, clock, label,
     dot, boxes, row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, side, POSITIONS, H, W, barActor,
-    overflowTray, barSide, boxWrappers, undoSize, failDoAt, undoErrors
+    overflowTray, barSide, boxWrappers, undoSize, failDoAt, undoErrors, registrations
 } from './lib.js';
 
 const mkSource = title => {
@@ -292,6 +292,8 @@ export const run = harness(async () => {
         let restore = () => {};
         defer(() => restore());
         setPref('position', 'left');
+        const changes = (await registrations(() => (ext().stateObj.enable(), ext().stateObj.disable())))
+            .filter(([, kind]) => kind === 'do').length;
         let step = 1;
         for (; ; step++) {
             restore = await failDoAt(step, true);
@@ -311,7 +313,7 @@ export const run = harness(async () => {
             same(base, `after a throw after step ${step}`);
             eq(logged, [], `no undo failed after step ${step}`);
         }
-        ok(step > 30, `steps tried ${step - 1}`);
+        eq(step - 1, changes, 'every undoable change of every module was tried');
     });
 
     // ---- 9. other extensions

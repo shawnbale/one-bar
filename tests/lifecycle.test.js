@@ -13,7 +13,8 @@ import {
     harness, closeMenu, showMenu, test, ok, eq, defer, ext, fresh, enable, disable, inst, sleep, move, button, click, rclick,
     parkPointer, centre, snapshot, same, addFake, barBackground, sliver, resizeStrip, trackSources, liveHandlers, liveSources,
     panel, POSITIONS, H, dashIcons, setFavorites, settings, widgets, barActor, ourDash, barMenu, overflowTray, clockBubble,
-    dragCover, slidOut, pickColor, undoSize, patchUndoDo, failDoAt, undoErrors, bar
+    dragCover, slidOut, pickColor, undoSize, patchUndoDo, failDoAt, undoErrors, bar, registrations, failRegistrationAt,
+    throwingUndos, prefs
 } from './lib.js';
 
 const watched = () => [Main.layoutManager.panelBox, panel()._leftBox, panel()._centerBox, panel()._rightBox, Main.overview, Main.layoutManager,
@@ -243,6 +244,8 @@ export const run = harness(async () => {
         const base = snapshot(), logged = await undoErrors();   // (disable() reports an undo that throws)
         let restore = () => {};
         defer(() => restore());
+        const changes = (await registrations(() => (ext().stateObj.enable(), ext().stateObj.disable())))
+            .filter(([, kind]) => kind === 'do').length;
         let step = 1;
         for (; ; step++) {
             restore = await failDoAt(step);
@@ -262,9 +265,70 @@ export const run = harness(async () => {
             same(base, `after a throw at step ${step}`);
             eq(logged, [], `no undo failed after a throw at step ${step}`);
         }
-        ok(step > 30, `every step was tried (${step - 1})`);
+        eq(step - 1, changes, 'every undoable change of every module was tried');
         await sleep(300);
         same(base, 'after the sweep');
+    });
+    await test('every module registers its changes through its own UndoStack, so the fault injection reaches them all', async () => {
+        await fresh();
+        await disable();
+        const list = await registrations(() => (ext().stateObj.enable(), ext().stateObj.disable()));
+        const owners = kind => [...new Set(list.filter(r => r[1] === kind).map(r => r[0]))].sort();
+        eq(owners('do'), ['AutoHide', 'Bar', 'Clock', 'Colors', 'EdgeResize', 'OverviewDashHider', 'OwnDash', 'QuickSettingsTweaks',
+            'SettingsMenu', 'StatusAreaTweaks']);
+        eq(owners('add'), ['AutoHide', 'Bar', 'Clock', 'Colors', 'DashPatches'].sort());
+        ok(list.length >= 65, `registrations: ${list.length}`);
+    });
+    await test('a throw right after any registration (a change that ran, or an undo added) rolls back to the stock shell', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const base = snapshot(), logged = await undoErrors();
+        let restore = () => {};
+        defer(() => restore());
+        const total = (await registrations(() => (ext().stateObj.enable(), ext().stateObj.disable()))).length;
+        for (let step = 1; step <= total; step++) {
+            restore = await failRegistrationAt(step);
+            let thrown = null;
+            try {
+                ext().stateObj.enable();
+            } catch (e) {
+                thrown = e.message;
+            }
+            restore();
+            eq(thrown, 'injected', `registration ${step} of ${total} rethrown`);
+            eq(ext().stateObj._bar, null, `nothing kept after ${step}`);
+            await sleep(150);
+            same(base, `after a throw after registration ${step}`);
+            eq(logged, [], `no undo failed after registration ${step}`);
+        }
+    });
+    await test('an undo that throws (after its work) at any registration leaves every other undo run and the stock shell back', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const base = snapshot(), logged = await undoErrors();
+        let stop = () => {};
+        defer(() => stop());
+        const probe = await throwingUndos(-1);   // none throws: counts the undos
+        ext().stateObj.enable();
+        const total = probe.total();
+        ext().stateObj.disable();
+        probe.restore();
+        ok(total >= 65, `undos: ${total}`);
+        for (let which = 1; which <= total; which++) {
+            const hook = await throwingUndos(which);
+            stop = hook.restore;
+            ext().stateObj.enable();
+            const built = hook.total();
+            ext().stateObj.disable();
+            hook.restore();
+            eq(hook.calls.n, built, `every undo was called when undo ${which} threw`);
+            eq(logged.length, 1, `exactly the failing undo ${which} is reported`);
+            logged.length = 0;
+            await sleep(150);
+            same(base, `after undo ${which} threw`);
+        }
     });
     await test('a throw inside the build() of the tray or the clock bubble, after its popup exists, leaves no trace', async () => {
         const {OverflowTray} = await widgets(), menu = panel().statusArea.dateMenu.menu, sweep = OverflowTray.prototype._sweep;
@@ -654,5 +718,61 @@ export const run = harness(async () => {
         ok(marked().length > 0 && E === inst(), 'markers are set again by the next enable()');
         await disable();
         eq(marked().length, 0, 'and gone again');
+    });
+    await test('disable() in the middle of a slider drag stores the thickness it reached, the menu open or not', async () => {
+        for (const menuOpen of [false, true]) {
+            await fresh({thickness: 40});
+            const thickness = bar()._thickness;
+            if (menuOpen)
+                barMenu().open();
+            thickness.begin();
+            thickness.setLive(90);
+            eq([prefs().get_int('thickness'), thickness.isLive], [40, true], 'live, not stored yet');
+            await disable();
+            eq(prefs().get_int('thickness'), 90, `stored (menu open: ${menuOpen})`);
+            ok(!thickness.isLive, 'the drag is over');
+        }
+    });
+    await test('a quick-settings system indicator that arrives while enabled is hooked once and goes back last on disable()', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const qs = panel().statusArea.quickSettings, sys = qs._system, box = qs._indicators;
+        const order = () => box.get_children().map(c => c === sys ? 'system' : c.constructor.name);
+        const stock = order(), base = snapshot();
+        box.remove_child(sys);   // as at login: created, not yet added
+        defer(() => sys.get_parent() || box.add_child(sys));
+        await enable();
+        const undo0 = undoSize();
+        box.add_child(sys);
+        await sleep(200);
+        ok(undoSize() - undo0 <= 4, `hooked once: ${undoSize() - undo0} undos`);
+        const power = box.get_children().filter(c => c.icon_name === 'system-shutdown-symbolic')[0];
+        ok(power, 'our power icon is there');
+        const last = box.get_children().filter(c => c.visible).at(-1);
+        ok(last === power || last === sys, 'the power glyph or the system indicator ends the group');
+        await disable();
+        await sleep(300);
+        eq(order(), stock, 'the stock order is back');
+        same(base, 'after the late indicator');
+    });
+    await test('enable, change settings, disable, enable with other settings: nothing of the first build is left', async () => {
+        await fresh();
+        await disable();
+        await sleep(300);
+        const base = snapshot(), errors = await undoErrors();
+        for (const over of [{position: 'left', 'overflow-tray': false}, {position: 'top', 'clock-bubble': false, 'auto-hide': true},
+            {position: 'right', 'overflow-tray': false, 'clock-bubble': false}, {position: 'bottom', thickness: 128}]) {
+            await fresh(over);
+            const E = bar();
+            settings().set_string('position', over.position === 'left' ? 'bottom' : 'left');
+            settings().set_boolean('overflow-tray', true);
+            await sleep(300);
+            await disable();
+            await sleep(200);
+            same(base, `after ${JSON.stringify(over)}`);
+            eq(Object.keys(E).filter(k => E[k] !== null), [], 'the destroyed bar keeps nothing');
+        }
+        eq(errors, [], 'nothing failed');
     });
 });
