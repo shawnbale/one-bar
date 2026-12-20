@@ -298,7 +298,12 @@ export const run = harness(async () => {
             }), () => delete panel().statusArea.dateMenu.menu.connectObject]]) {
             await fresh({'auto-hide': true, [key]: false});
             await sleep(300);
-            const base = snapshot(), handlers = liveHandlers(...watched()), real = settings().get_boolean;
+            // The bar is on, so its own geometry moves: compare what the tray and the bubble touch.
+            const traces = () => {
+                const {boxKids, uiKids, tracked, arrows} = snapshot();
+                return {boxKids, uiKids, tracked, arrows};
+            };
+            const base = traces(), handlers = liveHandlers(...watched()), real = settings().get_boolean;
             // The setting is read as on only inside this test's own _apply() calls: a throw in the 'changed' handler
             // would be logged as an error.
             settings().get_boolean = k => k === key || real.call(settings(), k);
@@ -314,7 +319,7 @@ export const run = harness(async () => {
             disarm();
             eq(thrown, 'injected', `${key}: _apply() rethrows the failure`);
             eq(bar()[name], null, `${key}: the field stays null`);
-            same(base, `${key}: after the throw`);
+            eq(traces(), base, `${key}: no button, popup or indicator moved after the throw`);
             eq(liveHandlers(...watched()), handlers, `${key}: no handler left`);
             await parkPointer();
             bar()._autoHide.schedule();
@@ -326,7 +331,8 @@ export const run = harness(async () => {
             bar()._apply();
             eq(bar()[name], null, `${key}: switched off, it is gone`);
             await sleep(300);
-            same(base, `${key}: after switching on and off`);
+            eq(traces(), base, `${key}: after switching on and off`);
+            eq(liveHandlers(...watched()), handlers, `${key}: no handler left after switching on and off`);
         }
     });
     await test('a throw halfway through the dash patches (its 2nd override) leaves no stock method patched', async () => {
