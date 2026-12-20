@@ -89,9 +89,9 @@ export class Clock {
     // extension's text is only stripped (that converges), and the stock text is put back only if the label holds it,
     // stripped. Nothing is written when the text is equal: it would only re-enter that handler.
     _fitText(clock, vertical) {
-        // (`_clock?.`: dateMenu._clock exists in Shell 50, not checked in 51; without it there is no stock text.)
-        const label = clock._clockDisplay, stock = clock._clock?.clock;
-        const stockBare = stock?.replaceAll(FIGURE_SPACE, '');
+        const label = clock._clockDisplay;
+        const stock = clock._clock.clock;
+        const stockBare = stock.replaceAll(FIGURE_SPACE, '');
         const shown = this._textToShow(label.text, stock, stockBare, vertical);
         // A writer that undoes our write on notify::text would loop for ever, each notify after the last write
         // returned.

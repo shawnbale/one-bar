@@ -5,10 +5,6 @@ A GNOME Shell extension for GNOME 50 and 51 that merges the top panel and the do
 the clock, an overflow tray for third-party indicators and the quick settings, ending in the power glyph. It can hide
 itself when the pointer leaves it, and you can set its size, colors and monitor.
 
-- Resize the bar by dragging its inner edge or with the "Icon size" slider.
-- Right-click the empty part of the bar for the settings menu (there is no preferences window).
-- Tab moves through the whole bar, and Escape returns focus to the window.
-
 Disable Ubuntu Dock or Dash to Dock while you use it, or you get a second dock. The two color items in the menu need
 `gjs` with GTK 4 and libadwaita installed.
 
