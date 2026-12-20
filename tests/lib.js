@@ -579,6 +579,9 @@ const PATCHED = [[DashIcon.prototype, 'popupMenu'], [Dash.prototype, 'handleDrag
     [DashItemContainer.prototype, 'showLabel']];
 const deadBoxes = new WeakSet();
 // Everything enable() must restore on disable().
+const ids = new WeakMap();
+let lastId = 0;
+const idOf = actor => ids.get(actor) ?? (ids.set(actor, ++lastId), lastId);
 export function snapshot() {
     const P = Main.panel, lm = Main.layoutManager, qs = P.statusArea.quickSettings;
     const clock = P.statusArea.dateMenu, text = clock._clockDisplay.clutter_text;
@@ -594,6 +597,7 @@ export function snapshot() {
         ownPatched: PATCHED.map(([proto, m]) => Object.hasOwn(proto, m)),
         panelIdx: lm.panelBox.get_children().indexOf(P), panelBoxKids: lm.panelBox.get_n_children(),
         panelKids: P.get_children().map(name),
+        qsOrder: qs._indicators.get_children().map(idOf),   // the stock system indicator is added last
         panelGeom: [...P.get_transformed_position(), ...P.get_transformed_size()],
         boxKids: [P._leftBox, P._centerBox, P._rightBox].map(b => b.get_children().map(name)),
         orient: [P._leftBox, P._centerBox, P._rightBox, qs._indicators].map(a => a.orientation),

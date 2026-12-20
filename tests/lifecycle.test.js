@@ -316,6 +316,9 @@ export const run = harness(async () => {
         wrap(lm.panelBox, 'insert_child_at_index', 'panel back in panelBox', actor => actor === panel());
         wrap(panel(), 'insert_child_at_index', 'boxes back in panel', actor => B._boxes.includes(actor));
         B.actor.connect('destroy', () => note('bar destroyed'));
+        // The hider puts the overview's dash back only after its handler for other extensions' changes is gone.
+        wrap(Main.extensionManager, 'disconnectObject', 'extension handler off', owner => owner === B._hider);
+        wrap(Main.overview.dash, 'set', 'overview dash shown', props => props.visible === true);
         recording = true;
         await disable();
         recording = false;
@@ -342,6 +345,7 @@ export const run = harness(async () => {
         before('AutoHide.destroy', 'DashPatches.destroy');
         // The dash is patched and used until the boxes are back; the bar goes last.
         before('DashPatches.destroy', 'OverviewDashHider.destroy');
+        before('extension handler off', 'overview dash shown');
         before('OverviewDashHider.destroy', 'boxes back in panel');
         before('boxes back in panel', 'panel back in panelBox');
         before('panel back in panelBox', 'panelBox tracked');
