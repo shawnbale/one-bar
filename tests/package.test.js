@@ -4,24 +4,11 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {harness, test, ok, eq, defer, ext, inst, enable, disable, fresh, sleep, UUID, skip} from './lib.js';
+import {harness, test, ok, eq, filesIn, defer, ext, inst, enable, disable, fresh, sleep, UUID, skip} from './lib.js';
 
 const read = path => new TextDecoder().decode(GLib.file_get_contents(path)[1]);
 
-// Every file under `dir`, as sorted relative paths.
-function filesIn(dir, prefix = '') {
-    const found = [];
-    for (const info of dir.enumerate_children('standard::name,standard::type', Gio.FileQueryInfoFlags.NONE, null)) {
-        const name = info.get_name();
-        if (info.get_file_type() === Gio.FileType.DIRECTORY)
-            found.push(...filesIn(dir.get_child(name), `${prefix}${name}/`));
-        else
-            found.push(prefix + name);
-    }
-    return found.sort();
-}
-
-async function execute(argv, env = {}) {
+async function spawn(argv, env = {}) {
     const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE});
     for (const [key, value] of Object.entries(env))
         launcher.setenv(key, value, true);
@@ -33,7 +20,12 @@ async function execute(argv, env = {}) {
             reject(e);
         }
     }));
-    ok(process.get_successful(), `${argv.join(' ')}: ${output}`);
+    return [process.get_successful(), output];
+}
+
+async function execute(argv, env = {}) {
+    const [success, output] = await spawn(argv, env);
+    ok(success, `${argv.join(' ')}: ${output}`);
 }
 
 // pack.sh's zip, installed into a data directory of its own: what a user gets from the website.
@@ -56,6 +48,17 @@ export const run = harness(async () => {
         eq(metadata.url, 'https://github.com/shawnbale/one-bar');
         eq(Object.keys(metadata).sort(), ['description', 'name', 'settings-schema', 'shell-version', 'url', 'uuid', 'version-name']);
         ok(/^(?!^[. ]+$)[a-zA-Z0-9 .]{1,16}$/.test(metadata['version-name']), 'version-name is one the website takes');
+    });
+
+    await test('pack.sh fails, and says so, when a file it lists is missing', async () => {
+        const tmp = GLib.dir_make_tmp('onebar-nopack-XXXXXX');
+        defer(() => execute(['rm', '-rf', tmp]));
+        const files = 'pack.sh metadata.json extension.js stylesheet.css LICENSE color-picker.js schemas';
+        await execute(['bash', '-c', `mkdir "$2/tree" && cd "$1" && cp -r ${files} "$2/tree"`, 'copy', ext().path, tmp]);
+        const [success, output] = await spawn(['bash', `${tmp}/tree/pack.sh`, `${tmp}/out`]);
+        ok(!success, 'pack.sh fails without widgets.js');
+        ok(output.includes('widgets.js'), `it names the file: ${output}`);
+        ok(!GLib.file_test(`${tmp}/out/${UUID}.shell-extension.zip`, GLib.FileTest.EXISTS), 'it builds no zip');
     });
 
     await test('the package holds the licence and the code, and nothing that is not needed to run', async () => {

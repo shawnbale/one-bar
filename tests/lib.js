@@ -20,6 +20,19 @@ export const W = 1920, H = 1080;
 export const POSITIONS = ['bottom', 'top', 'left', 'right'];
 export const sleep = ms => Scripting.sleep(ms);
 
+// Every file under the Gio.File `dir`, as sorted relative paths. `skipDir(relative path)` leaves a directory out.
+export function filesIn(dir, skipDir = () => false, prefix = '') {
+    const found = [];
+    for (const info of dir.enumerate_children('standard::name,standard::type', Gio.FileQueryInfoFlags.NONE, null)) {
+        const name = info.get_name();
+        if (info.get_file_type() !== Gio.FileType.DIRECTORY)
+            found.push(prefix + name);
+        else if (!skipDir(`${prefix}${name}`))
+            found.push(...filesIn(dir.get_child(name), skipDir, `${prefix}${name}/`));
+    }
+    return found.sort();
+}
+
 // ---------------------------------------------------------------- assertions and runner
 export function ok(cond, msg = 'assertion failed') {
     if (!cond)

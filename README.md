@@ -9,7 +9,8 @@ itself when the pointer leaves it, and you can set its size, colors and monitor.
 - Right-click the empty part of the bar for the settings menu (there is no preferences window).
 - Tab moves through the whole bar, and Escape returns focus to the window.
 
-Disable Ubuntu Dock or Dash to Dock while you use it, or you get a second dock.
+Disable Ubuntu Dock or Dash to Dock while you use it, or you get a second dock. The two color items in the menu need
+`gjs` with GTK 4 and libadwaita installed.
 
 How each feature behaves: [docs/USAGE.md](docs/USAGE.md).
 
@@ -24,10 +25,12 @@ To install from source instead, see [docs/INSTALL.md](docs/INSTALL.md).
 ## How it is built
 
 AI coding agents (Claude) write and review the code. The maintainer directs them and decides what ships. Every change
-goes through the same four steps, except trivial ones (a constant, a string, documentation), which still need a failing
-test where one is possible and the full suite. The security and stability checks are a large part of the process.
+goes through a preparation step and then four steps, except trivial ones (a constant, a string, documentation), which still need a failing
+test where one is possible and the full suite. The security and stability checks are a large part of the process. The
+agents and the reviews run outside this repository; what can be checked here are the tests and
+[docs/TESTING.md](docs/TESTING.md).
 
-0. **Baseline, design, failing tests.** The full test suite runs first, so a change starts from a known state. Then a
+0. **Preparation: baseline, design, failing tests.** The full test suite runs first, so a change starts from a known state. Then a
    design is written down, and tests that fail without the change are written before the change.
 1. **Implementation.** Coding agents implement the change in separate git worktrees, directed by the maintainer.
 2. **Attempts to break it.** Two separate testing agents work on it. One writes behaviour and regression tests, and
@@ -47,7 +50,9 @@ test where one is possible and the full suite. The security and stability checks
 - **No leaks.** No signal handler, timer or actor stays behind after `disable()`; tests count them. A run also fails
   if a GLib source is removed twice.
 - **Reach.** The extension uses no network, reads and writes no files, and does not touch the clipboard. It has no
-  telemetry. It writes only its own GSettings. (The stock Dash it reuses still writes the favourite apps.)
+  telemetry. One Bar's own code writes only its own GSettings. The stock parts it uses also write: GTK's color dialog
+  keeps its recent custom colors (`org.gtk.gtk4.Settings.ColorChooser`), the reused Dash writes the favourite apps, and
+  the stock app grid then rewrites its layout.
 - **One subprocess.** The color picker (`gjs -m color-picker.js`) starts only when you choose a color item. It runs
   with a fixed argument list and no shell, one at a time, and is killed by a second choice or by `disable()`. Its
   output is used only if it parses as a color, and only to set one of the extension's own settings. It is not

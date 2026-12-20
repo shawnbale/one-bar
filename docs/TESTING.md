@@ -22,7 +22,7 @@ Shell's version.
 - `ONEBAR_TIMEOUT` is the limit per file in seconds (default 420).
 - `ONEBAR_TMP` sets the directory for logs and screenshots.
 - A run fails on any FAIL, crash or timeout, and on any gnome-shell error that is not on the short list of known Shell
-  noise in `run.sh`. An error whose innermost stack frame is in `extension.js` or `widgets.js` always fails it. It also
+  noise in `run.sh`. An error whose innermost stack frame is in any `.js` file of the extension always fails it. It also
   fails when a GLib source is removed twice from those files.
 - `tests/run.sh --self-test` checks that log filter alone. Every run does this first.
 - If the GNOME major of the Shell under test is not in the `shell-version` of `metadata.json` (a rolling VM reaching

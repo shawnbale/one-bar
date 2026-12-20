@@ -171,8 +171,9 @@ halfway. Both are plain JS classes.
   foreign dash whose first icon has no texture yet, on which the stock method throws).
 * Signals on Shell objects use `connectObject`; plain `connect` is only for actors one-bar creates and destroys itself.
 * Never key a WeakMap or WeakSet by GJS actor wrappers: they can be collected.
-* The extension writes only its own GSettings, uses no network or files, and runs one subprocess, the color picker. (The
-  stock Dash it reuses still writes `favorite-apps`.)
+* One Bar's own code writes only its own GSettings, uses no network or files, and runs one subprocess, the color picker. The
+  stock parts it uses also write: GTK's color dialog keeps its recent custom colors in `org.gtk.gtk4.Settings.ColorChooser`,
+  the reused stock Dash writes `favorite-apps`, and the stock app grid then rewrites `app-picker-layout`.
 
 ## Testing rules
 

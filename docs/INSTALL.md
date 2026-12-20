@@ -76,19 +76,14 @@ Install the zip:
 gnome-extensions install --force /tmp/one-bar@shawnbale.github.io.shell-extension.zip
 ```
 
-Then log out and in again and enable the extension as above. Use `pack.sh` and not a plain `gnome-extensions pack`,
-which leaves out `widgets.js` and `color-picker.js`.
+Then log out and in again and enable the extension as above. Use `pack.sh` and not a plain `gnome-extensions pack`:
+`pack.sh` lists the files that go into the zip.
 
 ## Moving from the old uuid
 
-Earlier source installs used the uuid `one-bar@user.local`. If you installed from source then, move to the new
-uuid like this:
+Earlier source installs used the uuid `one-bar@user.local`. To move to `one-bar@shawnbale.github.io`:
 
-1. Disable the old one: `gnome-extensions disable one-bar@user.local`.
-2. Rename the directory, or recreate the symlink, to `one-bar@shawnbale.github.io` in
-   `~/.local/share/gnome-shell/extensions/`.
-3. Log out and in again.
-4. Enable the new one: `gnome-extensions enable one-bar@shawnbale.github.io`.
-
-Your settings are kept. They belong to the schema id `org.gnome.shell.extensions.one-bar` and its dconf path, and
-neither changed.
+1. `gnome-extensions disable one-bar@user.local`
+2. Rename the directory (or recreate the symlink) in `~/.local/share/gnome-shell/extensions/` to the new uuid.
+3. Log out and in, then `gnome-extensions enable one-bar@shawnbale.github.io`. Your settings are kept: the schema id and
+   dconf path did not change.
