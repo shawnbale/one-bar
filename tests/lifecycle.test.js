@@ -2,6 +2,7 @@
 // sources, panel state); disable() in the middle of interactions restores the stock panel; a failed
 // enable() or a failing undo still brings the stock panel back.
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {AppIcon} from 'resource:///org/gnome/shell/ui/appDisplay.js';
 import {Dash, DashIcon} from 'resource:///org/gnome/shell/ui/dash.js';
@@ -519,5 +520,154 @@ export const run = harness(async () => {
         await sleep(300);
         same(base, 'after the failed enable');
         ok(panel().statusArea.activities?.container.get_parent() === panel()._leftBox, 'Activities in the stock left box');
+    });
+
+    // ------------------------------------------------------------------ what disable() leaves, and late callbacks
+    // Objects, functions and timer ids still reachable from the extension object (EGO: nothing may be kept after disable()).
+    const kept = e => Object.keys(e).filter(k => k !== 'metadata' &&
+        (e[k] !== null && ['object', 'function'].includes(typeof e[k]) || /timer|source/i.test(k) && e[k]));
+    // The actors that can carry a marker property of ours: each indicator's first child, the workspace dots and the dash's dots.
+    const markable = () => [...Object.values(panel().statusArea).map(a => a?.get_first_child?.()),
+        ...(panel().statusArea.activities?.get_first_child()?.get_children().map(a => a?._dot) ?? []),
+        ...(inst()._dash?._box.get_children().map(c => c.child?._dot) ?? [])].filter(Boolean);
+    const marked = () => markable().filter(a => Object.keys(a).some(k => k.startsWith('_oneBar')));
+
+    await test('disable() twice, or at once after a failed enable(), is harmless and keeps nothing; the next enable() works', async () => {
+        const base = (await fresh(), await disable(), snapshot()), errors = captureErrors();
+        const E = ext().stateObj;
+        E.disable();   // not enabled
+        for (const arm of [false, true]) {
+            let real;
+            if (arm) {   // enable() fails at the Dash, deep inside
+                real = Main.layoutManager.trackChrome;
+                Main.layoutManager.trackChrome = () => {
+                    Main.layoutManager.trackChrome = real;
+                    throw new Error('injected');
+                };
+                defer(() => (Main.layoutManager.trackChrome = real));
+                failedEnable(() => (Main.layoutManager.trackChrome = real));
+            } else {
+                E.enable();
+            }
+            E.disable();
+            E.disable();
+            eq(kept(E), [], `kept after disable() twice (failed enable: ${arm})`);
+            await sleep(300);
+            same(base, `after disable() twice (failed enable: ${arm})`);
+        }
+        await fresh({position: 'right'});
+        ok(inst()._bar.get_parent(), 'enable() after all that builds the bar');
+        await disable();
+        eq(errors, [], 'nothing failed');
+    });
+
+    await test('the extension keeps nothing after a throw at any step of enable() either', async () => {
+        await fresh();
+        await disable();
+        const E = ext().stateObj, proto = Object.getPrototypeOf(E), realDo = proto._do;
+        defer(() => (proto._do = realDo));
+        const left = [];
+        for (let step = 1; step < 60; step++) {
+            let n = 0;
+            proto._do = function (change, undo) {
+                if (++n !== step)
+                    return realDo.call(this, change, undo);
+                this._undo.push(undo);
+                throw new Error('injected');
+            };
+            let thrown = false;
+            try {
+                E.enable();
+            } catch {
+                thrown = true;
+            }
+            proto._do = realDo;
+            if (!thrown) {
+                E.disable();
+                break;
+            }
+            kept(E).length && left.push(`${step}: ${kept(E)}`);
+            E.disable();   // a second one after the rollback
+        }
+        eq(left, [], 'fields still set after a failed enable()');
+    });
+
+    await test('a color picker answering after disable(), or after a newer one, changes no setting and logs nothing', async () => {
+        await fresh({'text-color': ''});
+        const errors = captureErrors(), realNew = Gio.Subprocess.new, answers = [];
+        const key = () => settings().get_string('text-color');
+        Gio.Subprocess.new = () => ({force_exit() {}, communicate_utf8_async(_a, _b, cb) {
+            answers.push(() => cb(this, null));
+        }, communicate_utf8_finish: () => [true, '#00ff00', '']});
+        defer(() => (Gio.Subprocess.new = realNew));
+        const E = inst(), s = settings();
+        E._pick('text-color', 'T');
+        E._pick('text-color', 'T');   // the first is replaced
+        answers[0]();
+        eq(key(), '', 'a replaced picker is dropped');
+        answers[1]();
+        eq(key(), 'rgba(0,255,0,1)', 'the current one is taken');
+        s.set_string('text-color', '');
+        E._pick('text-color', 'T');
+        await disable();
+        answers[2]();
+        eq(s.get_string('text-color'), '', 'a picker answering after disable() writes nothing');
+        eq(errors, [], 'and logs nothing');
+        s.reset('text-color');
+    });
+
+    await test('disable() during the slide animation, with a hide timer and a tray sweep pending, leaves no late error', async () => {
+        const errors = captureErrors();
+        for (const pos of ['bottom', 'left']) {
+            const E = await fresh({position: pos, 'auto-hide': true});
+            await sleep(1000);
+            await move(...sliver(pos), 60);   // the bar slides in
+            await parkPointer(30);   // and the hide timer starts
+            const extra = addFake('right');   // the tray's idle sweep is queued
+            const hand = E._tray;
+            await disable();
+            extra.destroy();
+            await sleep(1200);   // the 200 ms animation and the 600 ms timer
+            ok(!hand._sweepSource && !E._hideTimer, 'no source id is kept');
+            eq(kept(E), [], `kept at ${pos}`);
+        }
+        eq(errors, [], 'no late callback failed');
+    });
+
+    await test('markers: removed when the text color is reset or the position changes, and a foreign style or alignment stays', async () => {
+        await fresh({position: 'left', 'text-color': '#ff0000'});
+        const E = inst();
+        await sleep(300);
+        const centred = marked().find(a => a._oneBarCentred);
+        ok(centred, 'a vertical bar centres some indicator');
+        const dots = () => [...panel().statusArea.activities.get_first_child().get_children()].map(a => a._dot).filter(Boolean);
+        const dot = dots()[0], plainStyle = dot.style.replace(dot._oneBarStyle, '');
+        dot.style = `${dot.style}border: 1px solid blue;`;   // another extension adds to it
+        const foreign = dot.style.replace(dot._oneBarStyle, '');
+        settings().set_string('text-color', '');   // reset: our part of the dot's style goes, the marker with it
+        await sleep(300);
+        ok(!('_oneBarStyle' in dot), 'no style marker on a dot after the reset');
+        eq(dot.style, foreign, 'the foreign style stays');
+        settings().set_string('text-color', '#00ff00');
+        await sleep(300);
+        ok(dot._oneBarStyle && dot.style.includes('border: 1px solid blue;'), 'the color is back, in front of the foreign style');
+        // Another extension aligns the centred child itself: it stays so in the bar going horizontal and vertical again.
+        const own = Clutter.ActorAlign.START;
+        centred.x_align = own;
+        defer(() => (centred.x_align = Clutter.ActorAlign.FILL));
+        for (const pos of ['bottom', 'top', 'right', 'left', 'bottom'])
+            settings().set_string('position', pos), await sleep(300), eq(centred.x_align, own, `foreign alignment at ${pos}`);
+        ok(!('_oneBarCentred' in centred), 'no centring marker in a horizontal bar');
+        settings().set_string('position', 'left');
+        await sleep(300);
+        await disable();
+        eq(marked().length, 0, 'no marker after disable()');
+        ok(!('_oneBarStyle' in dot) && dot.style === foreign, `the dot keeps the foreign style only: ${dot.style} (was ${plainStyle})`);
+        eq(centred.x_align, own, 'the foreign alignment is still there');
+        await enable();
+        await sleep(300);
+        ok(marked().length > 0 && E === inst(), 'markers are set again by the next enable()');
+        await disable();
+        eq(marked().length, 0, 'and gone again');
     });
 });
