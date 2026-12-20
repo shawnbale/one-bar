@@ -162,12 +162,13 @@ export const panel = () => Main.panel;
 export const monitor = () => Main.layoutManager.primaryMonitor;
 export const uiScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
 const module = file => import(ext().dir.get_child(file).get_uri());
+export const shellModule = module;   // a module of the running extension, e.g. 'shell/clock.js'
 // Replaces UndoStack.prototype.do (every undoable change of enable() goes through it, or through on()) by
 // `fn(register, change, undo)`: `register(change, undo)` does what the stock method does. Returns the function that puts it back.
 export async function patchUndoDo(fn) {
     const {UndoStack} = await module('shell/undoStack.js'), real = UndoStack.prototype.do;
     UndoStack.prototype.do = function (change, undo) {
-        return fn((c, u) => real.call(this, c, u), change, undo);
+        return fn((c, u) => real.call(this, c, u), change, undo, this);
     };
     return () => (UndoStack.prototype.do = real);
 }
@@ -191,6 +192,63 @@ export function failDoAt(step, after = false) {
             register(() => {}, undo);
         throw new Error('injected');
     });
+}
+// Replaces UndoStack.prototype.add (an undo whose change has happened) by `fn(register, undo, stack)`; as patchUndoDo.
+export async function patchUndoAdd(fn) {
+    const {UndoStack} = await module('shell/undoStack.js'), real = UndoStack.prototype.add;
+    UndoStack.prototype.add = function (undo) {
+        return fn(u => real.call(this, u), undo, this);
+    };
+    return () => (UndoStack.prototype.add = real);
+}
+// Every registration of one enable() in order, as [owner class name, 'do' or 'add'] (`run` is what enable() runs).
+export async function registrations(run) {
+    const list = [], name = stack => stack._owner.constructor.name;
+    const restores = [await patchUndoDo((register, change, undo, stack) => {
+        list.push([name(stack), 'do']);
+        return register(change, undo);
+    }), await patchUndoAdd((register, undo, stack) => {
+        list.push([name(stack), 'add']);
+        return register(undo);
+    })];
+    try {
+        run();
+    } finally {
+        restores.forEach(restore => restore());
+    }
+    return list;
+}
+// The `step`-th registration (do or add, counted from now, 1-based) throws 'injected' right after it: a do after its
+// change ran, an add after its undo was registered. Returns the function that stops it.
+export async function failRegistrationAt(step) {
+    let n = 0;
+    const restores = [await patchUndoDo((register, change, undo) => {
+        register(change, undo);
+        if (++n === step)
+            throw new Error('injected');
+    }), await patchUndoAdd((register, undo) => {
+        register(undo);
+        if (++n === step)
+            throw new Error('injected');
+    })];
+    return () => restores.forEach(restore => restore());
+}
+// Every undo of enable() does its work and then throws, `which` of them only (1-based, in registration order; 0: all).
+// `calls` counts the undos called.
+export async function throwingUndos(which = 0) {
+    let n = 0;
+    const calls = {n: 0}, wrap = undo => {
+        const mine = ++n;
+        return () => {
+            calls.n++;
+            undo();
+            if (!which || which === mine)
+                throw new Error('injected undo');
+        };
+    };
+    const restores = [await patchUndoDo((register, change, undo) => register(change, wrap(undo))),
+        await patchUndoAdd((register, undo) => register(wrap(undo)))];
+    return {calls, total: () => n, restore: () => restores.forEach(restore => restore())};
 }
 // The classes of the optional widgets: {OverflowTray, ClockBubble}.
 export const widgets = async () => ({...await module('shell/overflowTray.js'), ...await module('shell/clockBubble.js')});
@@ -521,6 +579,9 @@ const PATCHED = [[DashIcon.prototype, 'popupMenu'], [Dash.prototype, 'handleDrag
     [DashItemContainer.prototype, 'showLabel']];
 const deadBoxes = new WeakSet();
 // Everything enable() must restore on disable().
+const ids = new WeakMap();
+let lastId = 0;
+const idOf = actor => ids.get(actor) ?? (ids.set(actor, ++lastId), lastId);
 export function snapshot() {
     const P = Main.panel, lm = Main.layoutManager, qs = P.statusArea.quickSettings;
     const clock = P.statusArea.dateMenu, text = clock._clockDisplay.clutter_text;
@@ -536,6 +597,7 @@ export function snapshot() {
         ownPatched: PATCHED.map(([proto, m]) => Object.hasOwn(proto, m)),
         panelIdx: lm.panelBox.get_children().indexOf(P), panelBoxKids: lm.panelBox.get_n_children(),
         panelKids: P.get_children().map(name),
+        qsOrder: qs._indicators.get_children().map(idOf),   // the stock system indicator is added last
         panelGeom: [...P.get_transformed_position(), ...P.get_transformed_size()],
         boxKids: [P._leftBox, P._centerBox, P._rightBox].map(b => b.get_children().map(name)),
         orient: [P._leftBox, P._centerBox, P._rightBox, qs._indicators].map(a => a.orientation),

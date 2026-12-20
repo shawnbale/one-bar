@@ -9,7 +9,7 @@ import {
     harness, test, ok, eq, near, defer, fresh, disable, enable, ext, sleep, rect, centre, isVertical, snapshot, same, setPref,
     addFake, panel, click, move, parkPointer, pressKey, closeMenu, liveHandlers, liveSources, visiblePx, sliver, clock, label,
     dot, boxes, row, gap, pad, lines, plain, layout, natural, notify, addExpanding, relaidOut, side, POSITIONS, H, W, barActor,
-    overflowTray, barSide, boxWrappers, undoSize, failDoAt, undoErrors
+    overflowTray, barSide, boxWrappers, undoSize, failDoAt, undoErrors, registrations
 } from './lib.js';
 
 const mkSource = title => {
@@ -261,11 +261,12 @@ export const run = harness(async () => {
         await disable();
         await sleep(300);
         const base = snapshot(), h0 = liveHandlers(...watched()), s0 = liveSources().length, a0 = count(global.stage);
-        let undo0;
+        const undo0 = {};   // by the bubble's setting: the bubble has undos of its own
         for (let i = 0; i < 20; i++) {
-            await fresh({position: POSITIONS[i % 4], 'clock-bubble': i % 3 === 0});
-            undo0 ??= undoSize();
-            eq(undoSize(), undo0, `undo stack size, cycle ${i}`);
+            const bubble = i % 3 === 0;
+            await fresh({position: POSITIONS[i % 4], 'clock-bubble': bubble});
+            undo0[bubble] ??= undoSize();
+            eq(undoSize(), undo0[bubble], `undo stack size, cycle ${i}`);
             dot().visible = i % 2 === 0;
             await sleep(100);
             dot().visible = i % 2 === 1;
@@ -292,6 +293,8 @@ export const run = harness(async () => {
         let restore = () => {};
         defer(() => restore());
         setPref('position', 'left');
+        const changes = (await registrations(() => (ext().stateObj.enable(), ext().stateObj.disable())))
+            .filter(([, kind]) => kind === 'do').length;
         let step = 1;
         for (; ; step++) {
             restore = await failDoAt(step, true);
@@ -311,7 +314,7 @@ export const run = harness(async () => {
             same(base, `after a throw after step ${step}`);
             eq(logged, [], `no undo failed after step ${step}`);
         }
-        ok(step > 30, `steps tried ${step - 1}`);
+        eq(step - 1, changes, 'every undoable change of every module was tried');
     });
 
     // ---- 9. other extensions
