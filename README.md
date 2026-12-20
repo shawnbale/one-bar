@@ -77,7 +77,7 @@ Details: [docs/TESTING.md](docs/TESTING.md).
 ## Supported distros and GNOME versions
 
 In-scope support is currently provided to the branches with GNOME 50 or GNOME 51 for the following distros: Ubuntu (26.04/26.10), Debian (testing), 
-Fedora (45), Arch, and OpenSUSE (Tumbleweed). EPEL support may be added in the future. NO support will be provided for derivatives or other distros
+Fedora (45), Arch, and OpenSUSE (Tumbleweed). EPEL support may be added in the future. NO support will be provided for derivatives or other distros.
 To keep the maintenance burden manageable, the oldest supported GNOME version going forward will generally be the version used in
 either the latest Ubuntu LTS or latest Debian (stable).
 
