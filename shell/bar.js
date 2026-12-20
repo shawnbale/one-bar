@@ -66,7 +66,7 @@ export class Bar {
     _moveIn() {
         const panel = Main.panel, {layoutManager, ctrlAltTabManager} = Main, {panelBox} = layoutManager;
         this._undo.do(() => layoutManager.addChrome(this.actor), () => this.actor.destroy());
-        // (?.: undefined when the constructor threw; it has rolled itself back.)
+        // (?.: null when the constructor threw; it has rolled itself back.)
         this._undo.do(() => (this._ownDash = new OwnDash({placement: this._placement})),
             () => this._ownDash?.destroy());
         // Tab moves inside the bar. The stock Dash makes itself a focus group too (dash.js, Ctrl+Alt+Tab): Tab would
@@ -114,7 +114,7 @@ export class Bar {
         }, () => this._boxes.forEach(box => reparent(box, Main.panel)));   // (the wrappers die with the bar)
     }
 
-    // Each part destroys itself last-created first. (?.: undefined when its constructor threw; it has rolled itself
+    // Each part destroys itself last-created first. (?.: null when its constructor threw; it has rolled itself
     // back.)
     _makeParts() {
         const settings = this._settings, actor = this.actor, placement = this._placement;

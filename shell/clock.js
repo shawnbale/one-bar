@@ -88,6 +88,7 @@ export class Clock {
     // stock text is put back only if the label still holds it, stripped. No write when equal: it would only re-enter
     // that handler.
     _fitText(clock, vertical) {
+        // (`_clock?.`: dateMenu._clock exists in Shell 50; not checked in 51, so a missing one only means no stock text.)
         const label = clock._clockDisplay, stock = clock._clock?.clock;
         const stockBare = stock?.replaceAll(FIGURE_SPACE, '');
         const shown = this._textToShow(label.text, stock, stockBare, vertical);

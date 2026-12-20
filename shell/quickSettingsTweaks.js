@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the bar changes in the quick-settings button: a power icon beside the stock system indicator, and the battery
 // glyph lined up in a vertical bar. Private internals touched: docs/INTERNALS.md.
+import Gio from 'gi://Gio';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -41,8 +42,9 @@ export class QuickSettingsTweaks {
         const icon = Main.panel.statusArea.quickSettings._system?._indicator;
         if (!icon)
             return;
+        const names = icon.gicon instanceof Gio.ThemedIcon ? icon.gicon.get_names() : [];
         const shifted = this._placement.isVertical && St.Settings.get().gtk_icon_theme.startsWith('Yaru') &&
-            /-(charging|charged|plugged-in)-symbolic$/.test(icon.gicon?.get_names?.()[0] ?? '');
+            /-(charging|charged|plugged-in)-symbolic$/.test(names[0] ?? '');
         icon.translation_x = shifted ? -3 / 16 * icon.width : 0;
     }
 
